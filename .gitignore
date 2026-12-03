@@ -1,2 +1,22 @@
-data/*
-__pycache__/*
+# runtime data (database, uploads, rendered pages)
+data/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# node (optional UI tests)
+node_modules/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+app/__pycache__/
+# secrets
+.env

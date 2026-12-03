@@ -1,220 +1,12 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stamp Detector</title>
-<style>
-  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7385; --line:#dfe3ea; --accent:#2f5bea; --ok:#1a8f4c; --bad:#c0392b; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
-  header { padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); font-weight:600; font-size:16px; }
-  .layout { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px; align-items:start; }
-  @media (max-width:980px){ .layout{ grid-template-columns:1fr; } }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
-  .card h3 { margin:0 0 10px; font-size:14px; }
-  label { display:block; font-weight:600; margin:10px 0 4px; font-size:12px; color:var(--muted); }
-  select, input[type=number], input[type=text], input[type=file], textarea { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; color:var(--text); }
-  textarea { resize:vertical; min-height:110px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
-  .row { display:flex; gap:10px; align-items:center; }
-  .row > * { flex:1; }
-  .check { display:flex; gap:8px; align-items:center; margin-top:12px; font-weight:600; }
-  .check input { width:auto; }
-  button { padding:8px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
-  button.ghost { background:#eef1f7; color:var(--text); }
-  button:disabled { opacity:.5; cursor:not-allowed; }
-  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
-  .history-item { padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
-  .history-item:hover, .history-item.active { border-color:var(--accent); background:#f3f6ff; }
-  .history-item small { color:var(--muted); display:block; }
-  .history-item b { overflow-wrap:anywhere; }
-  #historyCard { max-height:700px; display:flex; flex-direction:column; }
-  #historyCard #history { overflow-y:auto; min-height:0; flex:1 1 auto; padding-right:2px; }
-  .pill { font-size:11px; padding:1px 7px; border-radius:20px; background:#eef1f7; }
-  .pill.cancelled { background:#eef1f7; color:var(--muted); }
-  .badge.run { background:#2f5bea; }
-  .pill.done { background:#e0f5e9; color:var(--ok); } .pill.error { background:#fde8e6; color:var(--bad); } .pill.running { background:#fff3d6; color:#a36a00; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:10px; }
-  .thumb { border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; position:relative; background:#fafafa; }
-  .thumb.active { border-color:var(--accent); }
-  .thumb img { width:100%; display:block; }
-  .thumb .badge { position:absolute; top:4px; right:4px; font-size:11px; padding:1px 6px; border-radius:20px; color:#fff; font-weight:600; }
-  .badge.yes { background:var(--ok); } .badge.no { background:#8a93a6; } .badge.err { background:var(--bad); } .badge.wait { background:#d1a100; }
-  .thumb .no { position:absolute; bottom:4px; left:4px; font-size:11px; background:rgba(0,0,0,.6); color:#fff; padding:0 6px; border-radius:4px; }
-  .viewer { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:14px; }
-  @media (max-width:1250px){ .viewer{ grid-template-columns:1fr; } }
-  .imgwrap { position:relative; display:inline-block; max-width:100%; border:1px solid var(--line); }
-  .imgwrap img { display:block; max-width:100%; height:auto; }
-  .box { position:absolute; border:2px solid #e11d48; background:rgba(225,29,72,.12); }
-  .box span { position:absolute; top:-18px; left:-2px; background:#e11d48; color:#fff; font-size:11px; padding:0 5px; border-radius:3px; }
-  .box.rej { border:2px dashed #8a93a6; background:none; }
-  .box.rej span { background:#8a93a6; }
-  pre { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; overflow:auto; font-size:12px; max-height:420px; margin:0; }
-  .progress { height:6px; background:#e7eaf1; border-radius:4px; overflow:hidden; margin:8px 0; }
-  .progress div { height:100%; background:var(--accent); width:0; transition:width .3s; }
-  .err { color:var(--bad); font-size:12px; margin-top:6px; white-space:pre-wrap; }
-</style>
-</head>
-<body>
-<header>Stamp Detector &mdash; PDF / images &rarr; pages &rarr; Ollama vision <span style="font-weight:400;font-size:12px;color:var(--muted)">&nbsp;red = detected stamp &middot; orange = compared run</span></header>
-
-<div class="layout">
-  <!-- ------------- left column: settings + history ------------- -->
-  <div>
-    <div class="card">
-      <h3>Settings</h3>
-
-      <label>Vision model</label>
-      <div class="row">
-        <select id="model"></select>
-        <button class="ghost" style="flex:0" onclick="loadModels()" title="Refresh">&#8635;</button>
-      </div>
-      <div class="hint" id="modelHint"></div>
-
-      <div class="row">
-        <div>
-          <label>Temperature: <span id="tempVal">0.0</span></label>
-          <input type="range" id="temperature" min="0" max="1.5" step="0.1" value="0" oninput="tempVal.textContent=(+this.value).toFixed(1)" style="width:100%">
-        </div>
-        <div>
-          <label>PDF render DPI</label>
-          <input type="number" id="dpi" value="150" min="72" max="300">
-        </div>
-      </div>
-
-      <label>Detection mode</label>
-      <select id="mode" onchange="modeChanged()">
-        <option value="falcon" selected>Falcon + Gemma: the detector's boxes are shown exactly as returned</option>
-        <option value="llm">Vision model only (Gemma): the model returns the boxes itself</option>
-      </select>
-      <div class="hint"><b>Falcon + Gemma</b>: Falcon Perception (NVIDIA GPU) or Gemma grounding (through Ollama) finds the stamps from a text query. Nothing is measured, trimmed or re-checked afterwards. <b>Vision model only</b>: the Ollama model above returns the boxes itself.</div>
-      <div id="falconBox">
-        <label>Detector backend</label>
-        <select id="falcon_backend">
-          <option value="auto">Auto: Falcon if it can run (NVIDIA GPU), otherwise Gemma grounding</option>
-          <option value="falcon">Falcon Perception only (error if it cannot run)</option>
-          <option value="gemma">Gemma grounding only (boxes through Ollama)</option>
-        </select>
-        <div class="row" style="margin-top:6px;align-items:center">
-          <button class="ghost" style="flex:0;white-space:nowrap" onclick="checkFalcon()">Check Falcon</button>
-          <div class="hint" id="falconHint" style="margin:0">Press to test whether Falcon can load on this PC.</div>
-        </div>
-        <label>Detector query (what to find)</label>
-        <input type="text" id="falcon_query">
-        <div class="hint">The text given to Falcon and to Gemma grounding. Several queries can be separated by commas (for example <code>stamp, seal</code>); every box found is shown.</div>
-        <label>Gemma grounding prompt</label>
-        <textarea id="ground_prompt" style="min-height:130px"></textarea>
-        <div class="hint">Used when Gemma finds the boxes. Placeholder: <code>{q}</code> (the query). Gemma must answer with <code>box_2d</code> = [y_min, x_min, y_max, x_max] normalized 0-1000. Falcon takes only the query, not this prompt.</div>
-      </div>
-
-      <div class="row">
-        <div>
-          <label>Max tokens per page</label>
-          <input type="number" id="max_tokens" value="2048" min="128" max="8192">
-        </div>
-        <div>
-          <label>Timeout per page (s)</label>
-          <input type="number" id="page_timeout" value="120" min="20" max="1800">
-        </div>
-      </div>
-      <div class="hint">Safety limits: a page is stopped (and retried once) if the model loops or is too slow, so the run never hangs.</div>
-
-      <label>Coordinate system returned by the model (Vision model only)</label>
-      <select id="coord_mode">
-        <option value="norm1000" selected>Normalized 0&ndash;1000 (Gemma / Qwen3-VL) &mdash; recommended</option>
-        <option value="pixels">Absolute pixels (Qwen2.5-VL style)</option>
-        <option value="norm1">Normalized 0&ndash;1</option>
-      </select>
-
-      <div class="check"><input type="checkbox" id="extract_text"><label style="margin:0;color:inherit" for="extract_text">Extract text from stamps (Vision model only)</label></div>
-
-      <label>System prompt</label>
-      <textarea id="system_prompt"></textarea>
-      <div class="hint">Sent as the system message with every Gemma / vision-model call. (Falcon itself only receives the detector query.)</div>
-
-      <label>Agent prompt (Vision model only)</label>
-      <textarea id="agent_prompt" style="min-height:170px"></textarea>
-      <div class="hint">Placeholders: <code>{width}</code> <code>{height}</code> <code>{coord_hint}</code> <code>{text_instruction}</code></div>
-
-      <label>Files: one or more PDF, JPG or PNG</label>
-      <input type="file" id="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" multiple onchange="showFiles()">
-      <div class="hint" id="fileInfo">Everything you choose becomes ONE run: every PDF page and every image is one page.</div>
-
-      <div style="margin-top:12px" class="row">
-        <button id="runBtn" onclick="startRun()">Analyze</button>
-        <button class="ghost" onclick="resetPrompts()">Reset prompts</button>
-      </div>
-      <div class="err" id="formErr"></div>
-    </div>
-
-    <div class="card" id="historyCard">
-      <h3>History</h3>
-      <div id="history"></div>
-    </div>
-  </div>
-
-  <!-- ------------- right column: results ------------- -->
-  <div>
-    <div class="card" id="runCard" style="display:none">
-      <div class="row" style="justify-content:space-between">
-        <h3 id="runTitle" style="margin:0"></h3>
-        <div style="flex:0;white-space:nowrap">
-          <button id="stopBtn" style="background:var(--bad);display:none" onclick="stopRun()">Stop</button>
-          <button class="ghost" onclick="reuseSettings()">Reuse settings</button>
-          <button class="ghost" onclick="downloadJson()">Download JSON</button>
-          <button class="ghost" onclick="downloadAiCalls()" title="Every prompt and complete AI response of this run">AI log</button>
-        </div>
-      </div>
-      <div class="progress"><div id="bar"></div></div>
-      <div class="hint" id="runMeta"></div>
-      <div class="err" id="runErr"></div>
-      <h3 style="margin-top:14px">Pages</h3>
-      <div class="grid" id="grid"></div>
-    </div>
-
-    <div class="card" id="viewCard" style="display:none">
-      <div class="row" style="justify-content:space-between;margin-bottom:10px">
-        <h3 id="viewTitle" style="margin:0"></h3>
-        <div style="flex:0;white-space:nowrap;display:flex;gap:6px;align-items:center">
-          <span class="hint" style="margin:0">Compare with</span>
-          <select id="cmp_run" style="width:auto;max-width:220px" onchange="setCompare()"><option value="">none</option></select>
-          <span class="hint" style="margin:0">Interpret coordinates as</span>
-          <select id="view_mode" style="width:auto" onchange="renderPage()">
-            <option value="norm1000">0&ndash;1000</option>
-            <option value="pixels">pixels</option>
-            <option value="norm1">0&ndash;1</option>
-          </select>
-        </div>
-      </div>
-      <div class="hint" id="cmpInfo" style="margin:-4px 0 8px"></div>
-      <div class="viewer">
-        <div><div class="imgwrap" id="imgwrap"></div></div>
-        <div>
-          <pre id="json"></pre>
-          <div class="err" id="pageErr"></div>
-          <details style="margin-top:8px"><summary class="hint">Raw model response</summary><pre id="raw" style="margin-top:6px"></pre></details>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<script>
 const $ = id => document.getElementById(id);
-const DEFAULT_SYSTEM = `You are a precise document-analysis assistant. You inspect one page image at a time and detect official stamps: circular, round, oval, triangular, diamond, hexagonal, square or rectangular ink stamps. \nHandwritten signatures and printed logos are NOT stamps. Answer with valid JSON only.`;
-const DEFAULT_AGENT = `Look at this page image (width={width}px, height={height}px).
-Decide whether the page contains one or more stamps.
-If yes, return a bounding box for every stamp (x1,y1 = top-left corner, x2,y2 = bottom-right corner) in {coord_hint}. List each stamp only once.
-{text_instruction}
-If there is no stamp: has_stamp=false and empty lists.`;
-
 let current = null, selected = null, timer = null;
-// the Gemma grounding prompt and default query live only on the server: fetched once, so there is one copy
-const EXTRA_IDS = ['ground_prompt','falcon_query','falcon_backend'];
+// Built-in prompts live only on the server (app/prompts.py); the UI fetches them once.
+const EXTRA_IDS = ['ground_prompt', 'falcon_query', 'falcon_backend'];  // sent as one JSON object (extra_json)
 let PD = {};
-function defaultFor(id){ return id==='falcon_backend' ? 'auto' : id==='falcon_query' ? (PD.falcon_query||'stamp') : (PD.ground||''); }
-function applyPD(){ EXTRA_IDS.forEach(id => { if(id!=='falcon_backend') $(id).value = defaultFor(id); }); }
-function resetPrompts(){ $('system_prompt').value = DEFAULT_SYSTEM; $('agent_prompt').value = DEFAULT_AGENT; applyPD(); }
+const PROMPT_DEFAULT_KEY = {system_prompt: 'system', agent_prompt: 'agent', ground_prompt: 'ground', falcon_query: 'falcon_query'};
+function defaultFor(id){ return id === 'falcon_backend' ? 'auto' : (PD[PROMPT_DEFAULT_KEY[id]] || ''); }
+function applyPD(){ Object.keys(PROMPT_DEFAULT_KEY).forEach(id => { $(id).value = defaultFor(id); }); }
+function resetPrompts(){ applyPD(); }
 fetch('/api/prompt-defaults').then(r=>r.json()).then(d=>{ PD = d; applyPD(); }).catch(()=>{});
 function showFiles(){
   const fs = [...$('file').files];
@@ -439,7 +231,7 @@ function reuseSettings(){
   let ex = {}; try { ex = JSON.parse(r.extra_json || '{}'); } catch(e) {}
   EXTRA_IDS.forEach(id => { $(id).value = ex[id] ?? defaultFor(id); });
   modeChanged();
-  $('max_tokens').value = r.max_tokens || 2048; $('page_timeout').value = r.page_timeout || 120;
+  $('max_tokens').value = r.max_tokens || 2048; $('page_timeout').value = r.page_timeout || 180;
   $('extract_text').checked = !!r.extract_text; $('dpi').value = r.dpi;
   $('coord_mode').value = r.mode === 'llm' || !r.mode ? r.coord_mode : 'norm1000';
 }
@@ -471,6 +263,3 @@ function downloadJson(){
 }
 
 modeChanged(); loadModels(); refreshHistory();
-</script>
-</body>
-</html>

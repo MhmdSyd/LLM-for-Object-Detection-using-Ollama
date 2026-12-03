@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stamp Detector</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>Stamp Detector &mdash; PDF / images &rarr; pages &rarr; Ollama vision <span style="font-weight:400;font-size:12px;color:var(--muted)">&nbsp;red = detected stamp &middot; orange = compared run</span></header>
+
+<div class="layout">
+  <!-- ------------- left column: settings + history ------------- -->
+  <div>
+    <div class="card">
+      <h3>Settings</h3>
+
+      <label>Vision model</label>
+      <div class="row">
+        <select id="model"></select>
+        <button class="ghost" style="flex:0" onclick="loadModels()" title="Refresh">&#8635;</button>
+      </div>
+      <div class="hint" id="modelHint"></div>
+
+      <div class="row">
+        <div>
+          <label>Temperature: <span id="tempVal">0.0</span></label>
+          <input type="range" id="temperature" min="0" max="1.5" step="0.1" value="0" oninput="tempVal.textContent=(+this.value).toFixed(1)" style="width:100%">
+        </div>
+        <div>
+          <label>PDF render DPI</label>
+          <input type="number" id="dpi" value="200" min="72" max="300">
+        </div>
+      </div>
+
+      <label>Detection mode</label>
+      <select id="mode" onchange="modeChanged()">
+        <option value="falcon" selected>Falcon + Gemma: the detector's boxes are shown exactly as returned</option>
+        <option value="llm">Vision model only: the model returns the boxes itself</option>
+      </select>
+      <div class="hint"><b>Falcon + Gemma</b>: Falcon Perception (NVIDIA GPU) or Gemma grounding (through Ollama) finds the stamps from a text query. Nothing is measured, trimmed or re-checked afterwards. <b>Vision model only</b>: the Ollama model above returns the boxes itself.</div>
+      <div id="falconBox">
+        <label>Detector backend</label>
+        <select id="falcon_backend">
+          <option value="auto">Auto: Falcon if it can run (NVIDIA GPU), otherwise Gemma grounding</option>
+          <option value="falcon">Falcon Perception only (error if it cannot run)</option>
+          <option value="gemma">Gemma grounding only (boxes through Ollama)</option>
+        </select>
+        <div class="row" style="margin-top:6px;align-items:center">
+          <button class="ghost" style="flex:0;white-space:nowrap" onclick="checkFalcon()">Check Falcon</button>
+          <div class="hint" id="falconHint" style="margin:0">Press to test whether Falcon can load on this PC.</div>
+        </div>
+        <label>Detector query (what to find)</label>
+        <input type="text" id="falcon_query">
+        <div class="hint">The text given to Falcon and to Gemma grounding. Several queries can be separated by commas (for example <code>stamp, seal</code>); every box found is shown.</div>
+        <label>Gemma grounding prompt</label>
+        <textarea id="ground_prompt" style="min-height:130px"></textarea>
+        <div class="hint">Used when Gemma finds the boxes. Placeholder: <code>{q}</code> (the query). Gemma must answer with <code>box_2d</code> = [y_min, x_min, y_max, x_max] normalized 0-1000. Falcon takes only the query, not this prompt.</div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Max tokens per page</label>
+          <input type="number" id="max_tokens" value="2048" min="128" max="8192">
+        </div>
+        <div>
+          <label>Timeout per page (s)</label>
+          <input type="number" id="page_timeout" value="60" min="20" max="1800">
+        </div>
+      </div>
+      <div class="hint">Safety limits: a page is stopped (and retried once) if the model loops or is too slow, so the run never hangs.</div>
+
+      <label>Coordinate system returned by the model (Vision model only)</label>
+      <select id="coord_mode">
+        <option value="norm1000" selected>Normalized 0&ndash;1000 (Gemma / Qwen3-VL) &mdash; recommended</option>
+        <option value="pixels">Absolute pixels (Qwen2.5-VL style)</option>
+        <option value="norm1">Normalized 0&ndash;1</option>
+      </select>
+
+      <div class="check"><input type="checkbox" id="extract_text"><label style="margin:0;color:inherit" for="extract_text">Extract text from stamps (Vision model only)</label></div>
+
+      <label>System prompt</label>
+      <textarea id="system_prompt"></textarea>
+      <div class="hint">Sent as the system message with every Gemma / vision-model call. (Falcon itself only receives the detector query.)</div>
+
+      <label>Agent prompt (Vision model only)</label>
+      <textarea id="agent_prompt" style="min-height:170px"></textarea>
+      <div class="hint">Placeholders: <code>{width}</code> <code>{height}</code> <code>{coord_hint}</code> <code>{text_instruction}</code></div>
+
+      <label>Files: one or more PDF, JPG or PNG</label>
+      <input type="file" id="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" multiple onchange="showFiles()">
+      <div class="hint" id="fileInfo">Everything you choose becomes ONE run: every PDF page and every image is one page.</div>
+
+      <div style="margin-top:12px" class="row">
+        <button id="runBtn" onclick="startRun()">Analyze</button>
+        <button class="ghost" onclick="resetPrompts()">Reset prompts</button>
+      </div>
+      <div class="err" id="formErr"></div>
+    </div>
+
+    <div class="card" id="historyCard">
+      <h3>History</h3>
+      <div id="history"></div>
+    </div>
+  </div>
+
+  <!-- ------------- right column: results ------------- -->
+  <div>
+    <div class="card" id="runCard" style="display:none">
+      <div class="row" style="justify-content:space-between">
+        <h3 id="runTitle" style="margin:0"></h3>
+        <div style="flex:0;white-space:nowrap">
+          <button id="stopBtn" style="background:var(--bad);display:none" onclick="stopRun()">Stop</button>
+          <button class="ghost" onclick="reuseSettings()">Reuse settings</button>
+          <button class="ghost" onclick="downloadJson()">Download JSON</button>
+          <button class="ghost" onclick="downloadAiCalls()" title="Every prompt and complete AI response of this run">AI log</button>
+        </div>
+      </div>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="hint" id="runMeta"></div>
+      <div class="err" id="runErr"></div>
+      <h3 style="margin-top:14px">Pages</h3>
+      <div class="grid" id="grid"></div>
+    </div>
+
+    <div class="card" id="viewCard" style="display:none">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h3 id="viewTitle" style="margin:0"></h3>
+        <div style="flex:0;white-space:nowrap;display:flex;gap:6px;align-items:center">
+          <span class="hint" style="margin:0">Compare with</span>
+          <select id="cmp_run" style="width:auto;max-width:220px" onchange="setCompare()"><option value="">none</option></select>
+          <span class="hint" style="margin:0">Interpret coordinates as</span>
+          <select id="view_mode" style="width:auto" onchange="renderPage()">
+            <option value="norm1000">0&ndash;1000</option>
+            <option value="pixels">pixels</option>
+            <option value="norm1">0&ndash;1</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint" id="cmpInfo" style="margin:-4px 0 8px"></div>
+      <div class="viewer">
+        <div><div class="imgwrap" id="imgwrap"></div></div>
+        <div>
+          <pre id="json"></pre>
+          <div class="err" id="pageErr"></div>
+          <details style="margin-top:8px"><summary class="hint">Raw model response</summary><pre id="raw" style="margin-top:6px"></pre></details>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

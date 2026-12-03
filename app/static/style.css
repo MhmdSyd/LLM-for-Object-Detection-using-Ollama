@@ -1,0 +1,48 @@
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7385; --line:#dfe3ea; --accent:#2f5bea; --ok:#1a8f4c; --bad:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); font-weight:600; font-size:16px; }
+  .layout { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px; align-items:start; }
+  @media (max-width:980px){ .layout{ grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  .card h3 { margin:0 0 10px; font-size:14px; }
+  label { display:block; font-weight:600; margin:10px 0 4px; font-size:12px; color:var(--muted); }
+  select, input[type=number], input[type=text], input[type=file], textarea { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; color:var(--text); }
+  textarea { resize:vertical; min-height:110px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > * { flex:1; }
+  .check { display:flex; gap:8px; align-items:center; margin-top:12px; font-weight:600; }
+  .check input { width:auto; }
+  button { padding:8px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:#eef1f7; color:var(--text); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  .history-item { padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
+  .history-item:hover, .history-item.active { border-color:var(--accent); background:#f3f6ff; }
+  .history-item small { color:var(--muted); display:block; }
+  .history-item b { overflow-wrap:anywhere; }
+  #historyCard { max-height:700px; display:flex; flex-direction:column; }
+  #historyCard #history { overflow-y:auto; min-height:0; flex:1 1 auto; padding-right:2px; }
+  .pill { font-size:11px; padding:1px 7px; border-radius:20px; background:#eef1f7; }
+  .pill.cancelled { background:#eef1f7; color:var(--muted); }
+  .badge.run { background:#2f5bea; }
+  .pill.done { background:#e0f5e9; color:var(--ok); } .pill.error { background:#fde8e6; color:var(--bad); } .pill.running { background:#fff3d6; color:#a36a00; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:10px; }
+  .thumb { border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; position:relative; background:#fafafa; }
+  .thumb.active { border-color:var(--accent); }
+  .thumb img { width:100%; display:block; }
+  .thumb .badge { position:absolute; top:4px; right:4px; font-size:11px; padding:1px 6px; border-radius:20px; color:#fff; font-weight:600; }
+  .badge.yes { background:var(--ok); } .badge.no { background:#8a93a6; } .badge.err { background:var(--bad); } .badge.wait { background:#d1a100; }
+  .thumb .no { position:absolute; bottom:4px; left:4px; font-size:11px; background:rgba(0,0,0,.6); color:#fff; padding:0 6px; border-radius:4px; }
+  .viewer { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:14px; }
+  @media (max-width:1250px){ .viewer{ grid-template-columns:1fr; } }
+  .imgwrap { position:relative; display:inline-block; max-width:100%; border:1px solid var(--line); }
+  .imgwrap img { display:block; max-width:100%; height:auto; }
+  .box { position:absolute; border:2px solid #e11d48; background:rgba(225,29,72,.12); }
+  .box span { position:absolute; top:-18px; left:-2px; background:#e11d48; color:#fff; font-size:11px; padding:0 5px; border-radius:3px; }
+  .box.rej { border:2px dashed #8a93a6; background:none; }
+  .box.rej span { background:#8a93a6; }
+  pre { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; overflow:auto; font-size:12px; max-height:420px; margin:0; }
+  .progress { height:6px; background:#e7eaf1; border-radius:4px; overflow:hidden; margin:8px 0; }
+  .progress div { height:100%; background:var(--accent); width:0; transition:width .3s; }
+  .err { color:var(--bad); font-size:12px; margin-top:6px; white-space:pre-wrap; }
