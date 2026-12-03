@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stamp Detector</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7385; --line:#dfe3ea; --accent:#2f5bea; --ok:#1a8f4c; --bad:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); font-weight:600; font-size:16px; }
+  .layout { display:grid; grid-template-columns:380px 1fr; gap:16px; padding:16px; align-items:start; }
+  @media (max-width:980px){ .layout{ grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
+  .card h3 { margin:0 0 10px; font-size:14px; }
+  label { display:block; font-weight:600; margin:10px 0 4px; font-size:12px; color:var(--muted); }
+  select, input[type=number], input[type=text], input[type=file], textarea { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; color:var(--text); }
+  textarea { resize:vertical; min-height:110px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > * { flex:1; }
+  .check { display:flex; gap:8px; align-items:center; margin-top:12px; font-weight:600; }
+  .check input { width:auto; }
+  button { padding:8px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:#eef1f7; color:var(--text); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  .history-item { padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
+  .history-item:hover, .history-item.active { border-color:var(--accent); background:#f3f6ff; }
+  .history-item small { color:var(--muted); display:block; }
+  .history-item b { overflow-wrap:anywhere; }
+  #historyCard { max-height:700px; display:flex; flex-direction:column; }
+  #historyCard #history { overflow-y:auto; min-height:0; flex:1 1 auto; padding-right:2px; }
+  .pill { font-size:11px; padding:1px 7px; border-radius:20px; background:#eef1f7; }
+  .pill.cancelled { background:#eef1f7; color:var(--muted); }
+  .badge.run { background:#2f5bea; }
+  .pill.done { background:#e0f5e9; color:var(--ok); } .pill.error { background:#fde8e6; color:var(--bad); } .pill.running { background:#fff3d6; color:#a36a00; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:10px; }
+  .thumb { border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; position:relative; background:#fafafa; }
+  .thumb.active { border-color:var(--accent); }
+  .thumb img { width:100%; display:block; }
+  .thumb .badge { position:absolute; top:4px; right:4px; font-size:11px; padding:1px 6px; border-radius:20px; color:#fff; font-weight:600; }
+  .badge.yes { background:var(--ok); } .badge.no { background:#8a93a6; } .badge.err { background:var(--bad); } .badge.wait { background:#d1a100; }
+  .thumb .no { position:absolute; bottom:4px; left:4px; font-size:11px; background:rgba(0,0,0,.6); color:#fff; padding:0 6px; border-radius:4px; }
+  .viewer { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:14px; }
+  @media (max-width:1250px){ .viewer{ grid-template-columns:1fr; } }
+  .imgwrap { position:relative; display:inline-block; max-width:100%; border:1px solid var(--line); }
+  .imgwrap img { display:block; max-width:100%; height:auto; }
+  .box { position:absolute; border:2px solid #e11d48; background:rgba(225,29,72,.12); }
+  .box span { position:absolute; top:-18px; left:-2px; background:#e11d48; color:#fff; font-size:11px; padding:0 5px; border-radius:3px; }
+  .box.rej { border:2px dashed #8a93a6; background:none; }
+  .box.rej span { background:#8a93a6; }
+  pre { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; overflow:auto; font-size:12px; max-height:420px; margin:0; }
+  .progress { height:6px; background:#e7eaf1; border-radius:4px; overflow:hidden; margin:8px 0; }
+  .progress div { height:100%; background:var(--accent); width:0; transition:width .3s; }
+  .err { color:var(--bad); font-size:12px; margin-top:6px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>Stamp Detector &mdash; PDF / images &rarr; pages &rarr; Ollama vision <span style="font-weight:400;font-size:12px;color:var(--muted)">&nbsp;red = detected stamp &middot; orange = compared run</span></header>
+
+<div class="layout">
+  <!-- ------------- left column: settings + history ------------- -->
+  <div>
+    <div class="card">
+      <h3>Settings</h3>
+
+      <label>Vision model</label>
+      <div class="row">
+        <select id="model"></select>
+        <button class="ghost" style="flex:0" onclick="loadModels()" title="Refresh">&#8635;</button>
+      </div>
+      <div class="hint" id="modelHint"></div>
+
+      <div class="row">
+        <div>
+          <label>Temperature: <span id="tempVal">0.0</span></label>
+          <input type="range" id="temperature" min="0" max="1.5" step="0.1" value="0" oninput="tempVal.textContent=(+this.value).toFixed(1)" style="width:100%">
+        </div>
+        <div>
+          <label>PDF render DPI</label>
+          <input type="number" id="dpi" value="150" min="72" max="300">
+        </div>
+      </div>
+
+      <label>Detection mode</label>
+      <select id="mode" onchange="modeChanged()">
+        <option value="falcon" selected>Falcon + Gemma: the detector's boxes are shown exactly as returned</option>
+        <option value="llm">Vision model only (Gemma): the model returns the boxes itself</option>
+      </select>
+      <div class="hint"><b>Falcon + Gemma</b>: Falcon Perception (NVIDIA GPU) or Gemma grounding (through Ollama) finds the stamps from a text query. Nothing is measured, trimmed or re-checked afterwards. <b>Vision model only</b>: the Ollama model above returns the boxes itself.</div>
+      <div id="falconBox">
+        <label>Detector backend</label>
+        <select id="falcon_backend">
+          <option value="auto">Auto: Falcon if it can run (NVIDIA GPU), otherwise Gemma grounding</option>
+          <option value="falcon">Falcon Perception only (error if it cannot run)</option>
+          <option value="gemma">Gemma grounding only (boxes through Ollama)</option>
+        </select>
+        <div class="row" style="margin-top:6px;align-items:center">
+          <button class="ghost" style="flex:0;white-space:nowrap" onclick="checkFalcon()">Check Falcon</button>
+          <div class="hint" id="falconHint" style="margin:0">Press to test whether Falcon can load on this PC.</div>
+        </div>
+        <label>Detector query (what to find)</label>
+        <input type="text" id="falcon_query">
+        <div class="hint">The text given to Falcon and to Gemma grounding. Several queries can be separated by commas (for example <code>stamp, seal</code>); every box found is shown.</div>
+        <label>Gemma grounding prompt</label>
+        <textarea id="ground_prompt" style="min-height:130px"></textarea>
+        <div class="hint">Used when Gemma finds the boxes. Placeholder: <code>{q}</code> (the query). Gemma must answer with <code>box_2d</code> = [y_min, x_min, y_max, x_max] normalized 0-1000. Falcon takes only the query, not this prompt.</div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Max tokens per page</label>
+          <input type="number" id="max_tokens" value="2048" min="128" max="8192">
+        </div>
+        <div>
+          <label>Timeout per page (s)</label>
+          <input type="number" id="page_timeout" value="120" min="20" max="1800">
+        </div>
+      </div>
+      <div class="hint">Safety limits: a page is stopped (and retried once) if the model loops or is too slow, so the run never hangs.</div>
+
+      <label>Coordinate system returned by the model (Vision model only)</label>
+      <select id="coord_mode">
+        <option value="norm1000" selected>Normalized 0&ndash;1000 (Gemma / Qwen3-VL) &mdash; recommended</option>
+        <option value="pixels">Absolute pixels (Qwen2.5-VL style)</option>
+        <option value="norm1">Normalized 0&ndash;1</option>
+      </select>
+
+      <div class="check"><input type="checkbox" id="extract_text"><label style="margin:0;color:inherit" for="extract_text">Extract text from stamps (Vision model only)</label></div>
+
+      <label>System prompt</label>
+      <textarea id="system_prompt"></textarea>
+      <div class="hint">Sent as the system message with every Gemma / vision-model call. (Falcon itself only receives the detector query.)</div>
+
+      <label>Agent prompt (Vision model only)</label>
+      <textarea id="agent_prompt" style="min-height:170px"></textarea>
+      <div class="hint">Placeholders: <code>{width}</code> <code>{height}</code> <code>{coord_hint}</code> <code>{text_instruction}</code></div>
+
+      <label>Files: one or more PDF, JPG or PNG</label>
+      <input type="file" id="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" multiple onchange="showFiles()">
+      <div class="hint" id="fileInfo">Everything you choose becomes ONE run: every PDF page and every image is one page.</div>
+
+      <div style="margin-top:12px" class="row">
+        <button id="runBtn" onclick="startRun()">Analyze</button>
+        <button class="ghost" onclick="resetPrompts()">Reset prompts</button>
+      </div>
+      <div class="err" id="formErr"></div>
+    </div>
+
+    <div class="card" id="historyCard">
+      <h3>History</h3>
+      <div id="history"></div>
+    </div>
+  </div>
+
+  <!-- ------------- right column: results ------------- -->
+  <div>
+    <div class="card" id="runCard" style="display:none">
+      <div class="row" style="justify-content:space-between">
+        <h3 id="runTitle" style="margin:0"></h3>
+        <div style="flex:0;white-space:nowrap">
+          <button id="stopBtn" style="background:var(--bad);display:none" onclick="stopRun()">Stop</button>
+          <button class="ghost" onclick="reuseSettings()">Reuse settings</button>
+          <button class="ghost" onclick="downloadJson()">Download JSON</button>
+          <button class="ghost" onclick="downloadAiCalls()" title="Every prompt and complete AI response of this run">AI log</button>
+        </div>
+      </div>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="hint" id="runMeta"></div>
+      <div class="err" id="runErr"></div>
+      <h3 style="margin-top:14px">Pages</h3>
+      <div class="grid" id="grid"></div>
+    </div>
+
+    <div class="card" id="viewCard" style="display:none">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h3 id="viewTitle" style="margin:0"></h3>
+        <div style="flex:0;white-space:nowrap;display:flex;gap:6px;align-items:center">
+          <span class="hint" style="margin:0">Compare with</span>
+          <select id="cmp_run" style="width:auto;max-width:220px" onchange="setCompare()"><option value="">none</option></select>
+          <span class="hint" style="margin:0">Interpret coordinates as</span>
+          <select id="view_mode" style="width:auto" onchange="renderPage()">
+            <option value="norm1000">0&ndash;1000</option>
+            <option value="pixels">pixels</option>
+            <option value="norm1">0&ndash;1</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint" id="cmpInfo" style="margin:-4px 0 8px"></div>
+      <div class="viewer">
+        <div><div class="imgwrap" id="imgwrap"></div></div>
+        <div>
+          <pre id="json"></pre>
+          <div class="err" id="pageErr"></div>
+          <details style="margin-top:8px"><summary class="hint">Raw model response</summary><pre id="raw" style="margin-top:6px"></pre></details>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const DEFAULT_SYSTEM = `You are a precise document-analysis assistant. You inspect one page image at a time and detect official stamps: circular, round, oval, triangular, diamond, hexagonal, square or rectangular ink stamps. \nHandwritten signatures and printed logos are NOT stamps. Answer with valid JSON only.`;
+const DEFAULT_AGENT = `Look at this page image (width={width}px, height={height}px).
+Decide whether the page contains one or more stamps.
+If yes, return a bounding box for every stamp (x1,y1 = top-left corner, x2,y2 = bottom-right corner) in {coord_hint}. List each stamp only once.
+{text_instruction}
+If there is no stamp: has_stamp=false and empty lists.`;
+
+let current = null, selected = null, timer = null;
+// the Gemma grounding prompt and default query live only on the server: fetched once, so there is one copy
+const EXTRA_IDS = ['ground_prompt','falcon_query','falcon_backend'];
+let PD = {};
+function defaultFor(id){ return id==='falcon_backend' ? 'auto' : id==='falcon_query' ? (PD.falcon_query||'stamp') : (PD.ground||''); }
+function applyPD(){ EXTRA_IDS.forEach(id => { if(id!=='falcon_backend') $(id).value = defaultFor(id); }); }
+function resetPrompts(){ $('system_prompt').value = DEFAULT_SYSTEM; $('agent_prompt').value = DEFAULT_AGENT; applyPD(); }
+fetch('/api/prompt-defaults').then(r=>r.json()).then(d=>{ PD = d; applyPD(); }).catch(()=>{});
+function showFiles(){
+  const fs = [...$('file').files];
+  $('fileInfo').textContent = fs.length ? `${fs.length} file(s) = one run: ` + fs.map(f=>f.name).join(', ')
+    : 'Everything you choose becomes ONE run: every PDF page and every image is one page.';
+}
+async function checkFalcon(){
+  const h = $('falconHint'); h.textContent = 'Checking... (the first load can take a minute)';
+  try {
+    const r = await (await fetch('/api/falcon/check', {method:'POST'})).json();
+    h.textContent = r.loaded ? `Falcon is ready (${r.model}).`
+      : `Falcon cannot run: ${r.error || (r.torch_installed ? 'unknown reason' : 'PyTorch is not installed')}. Auto mode will use Gemma grounding.`;
+  } catch(e){ h.textContent = 'Check failed: ' + e.message; }
+}
+function modeChanged(){
+  const f = $('mode').value === 'falcon';
+  $('falconBox').style.display = f ? 'block' : 'none';
+  $('agent_prompt').disabled = f; $('coord_mode').disabled = f; $('extract_text').disabled = f;
+}
+resetPrompts();
+
+async function loadModels(){
+  const sel = $('model'); $('modelHint').textContent = 'Loading models...';
+  try {
+    const r = await fetch('/api/models'); if(!r.ok) throw new Error((await r.json()).detail);
+    const models = await r.json(); const prev = sel.value;
+    sel.innerHTML = '';
+    models.forEach(m => { const o = document.createElement('option'); o.value = m.name; o.textContent = m.name + (m.vision ? '  (vision)' : ''); sel.appendChild(o); });
+    if (prev) sel.value = prev;
+    $('modelHint').textContent = models.some(m=>m.vision) ? 'Vision-capable models are listed first.' : 'No capability info from Ollama - make sure you pick a vision model.';
+  } catch(e){ $('modelHint').textContent = 'Error: ' + e.message; }
+}
+
+async function refreshHistory(){
+  const runs = await (await fetch('/api/runs')).json();
+  runsCache = runs; fillCompare();
+  $('history').innerHTML = '';
+  if(!runs.length){ $('history').innerHTML = '<div class="hint">No runs yet.</div>'; return; }
+  runs.forEach(r => {
+    const d = document.createElement('div');
+    d.className = 'history-item' + (current && current.id===r.id ? ' active':'');
+    d.innerHTML = `<div><b></b><small></small></div><div style="text-align:right"><span class="pill ${r.status}">${r.status}</span><br><a href="#" style="color:#c0392b;font-size:11px">delete</a></div>`;
+    d.querySelector('b').textContent = `#${r.id} ${r.filename}`; d.title = r.filename;
+    d.querySelector('small').textContent = `${r.model} · ${r.processed}/${r.total_pages} pages · ${r.created_at}`;
+    d.onclick = () => openRun(r.id);
+    d.querySelector('a').onclick = async e => { e.preventDefault(); e.stopPropagation(); if(!confirm('Delete run #'+r.id+'?')) return;
+      await fetch('/api/runs/'+r.id,{method:'DELETE'}); if(current&&current.id===r.id){ current=null; $('runCard').style.display=$('viewCard').style.display='none'; } refreshHistory(); };
+    $('history').appendChild(d);
+  });
+}
+
+async function startRun(){
+  $('formErr').textContent = '';
+  const files = [...$('file').files];
+  if(!files.length){ $('formErr').textContent = 'Choose at least one PDF, JPG or PNG file.'; return; }
+  if(!$('model').value){ $('formErr').textContent = 'Choose a model.'; return; }
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f)); fd.append('model', $('model').value);
+  fd.append('system_prompt', $('system_prompt').value); fd.append('agent_prompt', $('agent_prompt').value);
+  fd.append('temperature', $('temperature').value); fd.append('extract_text', $('extract_text').checked);
+  fd.append('dpi', $('dpi').value); fd.append('coord_mode', $('coord_mode').value);
+  fd.append('max_tokens', $('max_tokens').value); fd.append('page_timeout', $('page_timeout').value);
+  fd.append('mode', $('mode').value);
+  const extra = {}; EXTRA_IDS.forEach(id => extra[id] = $(id).value); fd.append('extra_json', JSON.stringify(extra));
+  $('runBtn').disabled = true;
+  try {
+    const r = await fetch('/api/runs', {method:'POST', body:fd});
+    if(!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const {run_id} = await r.json(); selected = null; openRun(run_id);
+  } catch(e){ $('formErr').textContent = e.message; }
+  $('runBtn').disabled = false;
+}
+
+async function openRun(id){
+  clearTimeout(timer);
+  const r = await fetch('/api/runs/'+id); if(!r.ok) return;
+  const first = !current || current.id !== id;
+  current = await r.json();
+  if (first) { selected = null; cmp = null; clearTimeout(cmpTimer); $('view_mode').value = current.coord_mode; }
+  renderRun(); refreshHistory();
+  if(['pending','running'].includes(current.status)) timer = setTimeout(()=>openRun(id), 1500);
+}
+
+function renderRun(){
+  const r = current, done = r.pages.filter(p=>['done','error'].includes(p.status)).length;
+  $('runCard').style.display = 'block';
+  $('runTitle').textContent = `Run #${r.id} — ${r.filename}`;
+  $('bar').style.width = (r.total_pages ? done/r.total_pages*100 : 0) + '%';
+  const stamped = r.pages.filter(p=>p.result && p.result.has_stamp).length;
+  $('runMeta').textContent = `${r.status} · ${done}/${r.total_pages||'?'} pages · ${stamped} with stamps · model ${r.model} · temp ${r.temperature} · ${r.dpi} dpi`;
+  $('runErr').textContent = r.error || '';
+  $('stopBtn').style.display = ['pending','running'].includes(r.status) ? 'inline-block' : 'none';
+  const grid = $('grid'); grid.innerHTML = '';
+  r.pages.forEach(p => {
+    const t = document.createElement('div'); t.className = 'thumb' + (selected===p.page_no?' active':'');
+    const has = p.result && p.result.has_stamp;
+    const cls = p.status==='error' ? 'err' : p.status==='pending' ? 'wait' : p.status==='running' ? 'run' : (has ? 'yes':'no');
+    const txt = p.status==='error' ? 'error' : p.status==='pending' ? '...' : p.status==='running' ? 'running' : (has ? 'stamp ('+p.result.stamp_location.length+')' : 'none');
+    t.innerHTML = `<img src="${p.image_url}" loading="lazy"><span class="badge ${cls}">${txt}</span><span class="no">p${p.page_no}</span>`;
+    t.onclick = () => { selected = p.page_no; renderRun(); };
+    grid.appendChild(t);
+  });
+  renderPage();
+}
+
+// ---- compare two runs of the same PDF: B's outlines are drawn in orange over A's
+let runsCache = [], cmp = null, cmpTimer = null;
+function fillCompare(){
+  const sel = $('cmp_run'), keep = sel.value;
+  sel.innerHTML = '<option value="">none</option>';
+  runsCache.filter(r => current && r.filename === current.filename && r.id !== current.id).forEach(r => {
+    const o = document.createElement('option'); o.value = r.id; o.textContent = `#${r.id} ${r.mode || 'llm'} (${r.status})`; sel.appendChild(o);
+  });
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : '';
+  if (!sel.value && cmp) cmp = null;
+}
+async function setCompare(){
+  clearTimeout(cmpTimer);
+  const id = $('cmp_run').value;
+  if (!id) { cmp = null; renderPage(); return; }
+  const r = await fetch('/api/runs/' + id); if (!r.ok) { cmp = null; return; }
+  cmp = await r.json(); renderPage();
+  if (['pending','running'].includes(cmp.status)) cmpTimer = setTimeout(setCompare, 2000);
+}
+function pagePolys(run, p){
+  const r = p && p.result; if (!r) return [];
+  if (r.stamp_polygon) return r.stamp_polygon;
+  return (r.stamp_location || []).map(loc => {
+    const a = toFrac(loc[0], p, run.coord_mode), b = toFrac(loc[1], p, run.coord_mode);
+    const x1 = Math.min(a[0],b[0])*p.width, x2 = Math.max(a[0],b[0])*p.width, y1 = Math.min(a[1],b[1])*p.height, y2 = Math.max(a[1],b[1])*p.height;
+    return [[x1,y1],[x2,y1],[x2,y2],[x1,y2]];
+  });
+}
+const bboxOf = poly => { const xs = poly.map(q=>q[0]), ys = poly.map(q=>q[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+function iouOf(a, b){
+  const iw = Math.max(0, Math.min(a[2],b[2]) - Math.max(a[0],b[0])), ih = Math.max(0, Math.min(a[3],b[3]) - Math.max(a[1],b[1]));
+  const inter = iw*ih, u = (a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - inter;
+  return u > 0 ? inter/u : 0;
+}
+function drawCompare(p, wrap){
+  const info = $('cmpInfo'); info.textContent = '';
+  if (!cmp) return;
+  const pb = cmp.pages.find(x => x.page_no === p.page_no);
+  const A = pagePolys(current, p), B = pagePolys(cmp, pb);
+  let matched = 0; const used = new Set();
+  A.forEach(a => { let bi = 0, bj = -1; B.forEach((b, j) => { if (used.has(j)) return; const v = iouOf(bboxOf(a), bboxOf(b)); if (v > bi) { bi = v; bj = j; } }); if (bj >= 0 && bi >= 0.5) { matched++; used.add(bj); } });
+  info.textContent = `A (red) = run #${current.id} ${current.mode || 'llm'}: ${A.length} stamp(s)  |  B (orange) = run #${cmp.id} ${cmp.mode || 'llm'}: ${B.length} stamp(s)  |  matched: ${matched} (boxes overlap 50% or more)`
+    + (pb && pb.status === 'error' ? '  |  B had an error on this page' : '') + (['pending','running'].includes(cmp.status) ? '  |  B still running...' : '');
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+  B.forEach((poly, i) => {
+    const pg = document.createElementNS(NS, 'polygon');
+    pg.setAttribute('points', poly.map(q => q.join(',')).join(' ')); pg.setAttribute('fill', 'rgba(245,158,11,.12)');
+    pg.setAttribute('stroke', '#f59e0b'); pg.setAttribute('stroke-width', '2'); pg.setAttribute('vector-effect', 'non-scaling-stroke'); svg.appendChild(pg);
+    const t = document.createElementNS(NS, 'text'); const bb = bboxOf(poly);
+    t.setAttribute('x', bb[2]); t.setAttribute('y', bb[3] + p.width*0.02); t.setAttribute('text-anchor', 'end');
+    t.setAttribute('fill', '#d97706'); t.setAttribute('font-size', p.width*0.022); t.setAttribute('font-weight', '700'); t.textContent = 'B' + (i+1); svg.appendChild(t);
+  });
+  wrap.appendChild(svg);
+}
+
+function toFrac(pt, p, mode){
+  if(mode==='norm1000') return [pt[0]/1000, pt[1]/1000];
+  if(mode==='norm1') return [pt[0], pt[1]];
+  return [pt[0]/p.width, pt[1]/p.height];
+}
+
+function renderPage(){
+  const p = current.pages.find(x=>x.page_no===selected);
+  $('viewCard').style.display = p ? 'block' : 'none'; if(!p) return;
+  $('viewTitle').textContent = `Page ${p.page_no}` + (p.source ? ` — ${p.source}` : '') + (p.seconds ? ` — ${p.seconds}s` : '');
+  const wrap = $('imgwrap'); wrap.innerHTML = '';
+  const img = document.createElement('img'); img.src = p.image_url; wrap.appendChild(img);
+  const hasPoly = !!(p.result && p.result.stamp_polygon);
+  if(hasPoly){  // boxes with pixel coordinates (Falcon + Gemma mode, and older runs)
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`); svg.setAttribute('preserveAspectRatio', 'none');
+    svg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+    const add = (poly, color, dash, label, fill) => {
+      const pg = document.createElementNS(NS, 'polygon');
+      pg.setAttribute('points', poly.map(q => q.join(',')).join(' '));
+      pg.setAttribute('fill', fill); pg.setAttribute('stroke', color); pg.setAttribute('stroke-width', '2');
+      pg.setAttribute('vector-effect', 'non-scaling-stroke'); if(dash) pg.setAttribute('stroke-dasharray', '6 4');
+      svg.appendChild(pg);
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', poly[0][0]); t.setAttribute('y', poly[0][1] - p.width*0.004);
+      t.setAttribute('fill', color); t.setAttribute('font-size', p.width*0.022); t.setAttribute('font-weight', '700');
+      t.textContent = label; svg.appendChild(t);
+    };
+    p.result.stamp_polygon.forEach((poly, i) => add(poly, '#e11d48', false, String(i+1), 'rgba(225,29,72,.12)'));
+    wrap.appendChild(svg);
+  }
+  if(!hasPoly && p.result && p.result.has_stamp){
+    p.result.stamp_location.forEach((loc,i) => {
+      try {
+        const a = toFrac(loc[0], p, $('view_mode').value), b = toFrac(loc[1], p, $('view_mode').value);
+        const x1=Math.min(a[0],b[0]), x2=Math.max(a[0],b[0]), y1=Math.min(a[1],b[1]), y2=Math.max(a[1],b[1]);
+        const d = document.createElement('div'); d.className='box';
+        d.style.cssText = `left:${x1*100}%;top:${y1*100}%;width:${(x2-x1)*100}%;height:${(y2-y1)*100}%`;
+        d.innerHTML = `<span>${i+1}</span>`; wrap.appendChild(d);
+      } catch(e){}
+    });
+  }
+  drawCompare(p, wrap);
+  $('json').textContent = p.result ? JSON.stringify(p.result, null, 2) : (p.status==='pending' ? 'Waiting...' : p.status==='running' ? 'Model is working... (live output in "Raw model response")' : '(no result)');
+  $('pageErr').textContent = p.error || '';
+  $('raw').textContent = p.raw_response || '';
+}
+
+async function stopRun(){
+  if(!current) return;
+  await fetch('/api/runs/'+current.id+'/cancel',{method:'POST'});
+}
+
+function reuseSettings(){
+  const r = current; if(!r) return;
+  $('model').value = r.model; $('system_prompt').value = r.system_prompt; $('agent_prompt').value = r.agent_prompt;
+  $('temperature').value = r.temperature; $('tempVal').textContent = (+r.temperature).toFixed(1);
+  $('mode').value = [...$('mode').options].some(o => o.value === r.mode) ? r.mode : (r.mode ? 'falcon' : 'llm');  // removed modes -> Falcon + Gemma
+  let ex = {}; try { ex = JSON.parse(r.extra_json || '{}'); } catch(e) {}
+  EXTRA_IDS.forEach(id => { $(id).value = ex[id] ?? defaultFor(id); });
+  modeChanged();
+  $('max_tokens').value = r.max_tokens || 2048; $('page_timeout').value = r.page_timeout || 120;
+  $('extract_text').checked = !!r.extract_text; $('dpi').value = r.dpi;
+  $('coord_mode').value = r.mode === 'llm' || !r.mode ? r.coord_mode : 'norm1000';
+}
+
+async function downloadAiCalls(){
+  if(!current) return;
+  const rows = await (await fetch('/api/runs/'+current.id+'/ai_calls')).json();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
+  a.download = `run_${current.id}_ai_calls.json`; a.click();
+}
+
+function downloadJson(){
+  const mode = $('view_mode').value;
+  const data = current.pages.map(p => {
+    if(!p.result) return {page:p.page_no, error:p.error};
+    const r = {...p.result, page_width:p.width, page_height:p.height, coordinate_system:mode};
+    if(p.result.has_stamp){
+      const fr = p.result.stamp_location.map(l => { const a=toFrac(l[0],p,mode), b=toFrac(l[1],p,mode);
+        return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]; });
+      r.stamp_location_norm = fr.map(f => f.map(v => +v.toFixed(4)));
+      r.stamp_location_px = fr.map(f => [Math.round(f[0]*p.width),Math.round(f[1]*p.height),Math.round(f[2]*p.width),Math.round(f[3]*p.height)]);
+    }
+    return r;
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  a.download = `run_${current.id}_results.json`; a.click();
+}
+
+modeChanged(); loadModels(); refreshHistory();
+</script>
+</body>
+</html>

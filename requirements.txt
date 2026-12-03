@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+httpx
+pymupdf
+python-multipart
+Pillow
+
+# --- optional: Falcon Perception for the "Falcon + Gemma" mode (NVIDIA GPU) ---
+# Without these, "Falcon + Gemma" uses Gemma grounding through Ollama and everything else works.
+# Install PyTorch with CUDA FIRST from https://pytorch.org/get-started/locally/ (needs torch>=2.5), then:
+# transformers>=4.50
+# accelerate
+# einops
+# Then press "Check Falcon" in the app. Optional env vars: FALCON_ID, FALCON_REVISION=19-08-2026, FALCON_COMPILE=1
