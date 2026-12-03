@@ -4,27 +4,36 @@ Find **stamps and seals** in PDFs and images with local AI models, see them draw
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
-![Runs locally](https://img.shields.io/badge/runs-100%25%20locally-lightgrey)
+![Runs locally](<https://img.shields.io/badge/runs-100%25%20locally-lightgrey>)
 
 Everything runs on your own machine: the models are served by [Ollama](https://ollama.com), optionally together with [Falcon Perception](https://huggingface.co/tiiuae/Falcon-Perception) on an NVIDIA GPU. No document ever leaves your computer.
 
 ## Contents
 
-- [What it does](#what-it-does)
-- [Two detection options](#two-detection-options)
-- [Architecture at a glance](#architecture-at-a-glance)
-- [Quick start](#quick-start)
-- [Using the app](#using-the-app)
-- [Falcon setup (optional)](#falcon-setup-optional)
-- [Configuration](#configuration)
-- [Result format](#result-format)
-- [Data and the AI log](#data-and-the-ai-log)
-- [API](#api)
-- [Project layout](#project-layout)
-- [Development and tests](#development-and-tests)
-- [Troubleshooting](#troubleshooting)
-- [Limitations](#limitations)
-- [Credits and licenses](#credits-and-licenses)
+- [Stamp Detector](#stamp-detector)
+  - [Contents](#contents)
+  - [What it does](#what-it-does)
+    - [Features](#features)
+  - [Two detection options](#two-detection-options)
+  - [Architecture at a glance](#architecture-at-a-glance)
+    - [Components](#components)
+    - [Technology](#technology)
+  - [Quick start](#quick-start)
+    - [1. Prerequisites](#1-prerequisites)
+    - [2. Install](#2-install)
+    - [3. Run](#3-run)
+    - [4. First run](#4-first-run)
+  - [Using the app](#using-the-app)
+  - [Falcon setup (optional)](#falcon-setup-optional)
+  - [Configuration](#configuration)
+  - [Result format](#result-format)
+  - [Data and the AI log](#data-and-the-ai-log)
+  - [API](#api)
+  - [Project layout](#project-layout)
+  - [Development and tests](#development-and-tests)
+  - [Troubleshooting](#troubleshooting)
+  - [Limitations](#limitations)
+  - [Credits and licenses](#credits-and-licenses)
 
 ## What it does
 
@@ -48,13 +57,13 @@ It was built to answer one practical question: *which model finds stamps most ac
 
 ## Two detection options
 
-| | **Falcon + Gemma** (default) | **Vision model only** |
-|---|---|---|
-| Who finds the stamps | A *detector*: **Falcon Perception** (GPU) or **Gemma grounding** (through Ollama) | The Ollama vision model you choose, in one prompt |
-| Output | The detector's boxes, **shown exactly as returned** (no measuring, trimming, merging or re-checking) | Boxes the model writes itself, optionally with the text inside each stamp |
-| Model calls per page | Falcon: none. Gemma grounding: one per query | One (up to three attempts if the answer is broken) |
-| Needs | Falcon: NVIDIA GPU and extra install. Gemma grounding: only Ollama | Only Ollama |
-| Box format the model must use | Gemma: `box_2d` = `[y_min, x_min, y_max, x_max]`, 0-1000 | `x1, y1, x2, y2` in a coordinate system you choose (0-1000, pixels or 0-1) |
+|                               | **Falcon + Gemma** (default)                                                                         | **Vision model only**                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Who finds the stamps          | A *detector*: **Falcon Perception** (GPU) or **Gemma grounding** (through Ollama)            | The Ollama vision model you choose, in one prompt                            |
+| Output                        | The detector's boxes, **shown exactly as returned** (no measuring, trimming, merging or re-checking) | Boxes the model writes itself, optionally with the text inside each stamp    |
+| Model calls per page          | Falcon: none. Gemma grounding: one per query                                                               | One (up to three attempts if the answer is broken)                           |
+| Needs                         | Falcon: NVIDIA GPU and extra install. Gemma grounding: only Ollama                                         | Only Ollama                                                                  |
+| Box format the model must use | Gemma: `box_2d` = `[y_min, x_min, y_max, x_max]`, 0-1000                                               | `x1, y1, x2, y2` in a coordinate system you choose (0-1000, pixels or 0-1) |
 
 **Detector backend** (Falcon + Gemma option): *Auto* uses Falcon if it can load and otherwise falls back to Gemma grounding, *Falcon only* fails with a clear error if Falcon cannot run, *Gemma grounding only* never uses Falcon.
 
@@ -82,30 +91,30 @@ A single Python process serves the API and the UI; there is no queue, broker or 
 
 ### Components
 
-| Component | Where | Role |
-|---|---|---|
-| **Web UI** | `app/static/` | Single-page app in plain HTML/CSS/JS (no build step): upload, settings, history, viewer, compare |
-| **API** | `app/routes.py`, `app/main.py` | FastAPI endpoints for runs, history, models, prompts and the Falcon check |
-| **Worker** | `app/pipeline.py` | Turns files into page images, runs the detector page by page, stores results, handles stop |
-| **Detectors** | `app/detectors/` | `falcon_gemma.py` (option 1), `vision_only.py` (option 2), plus `falcon.py` (Falcon model wrapper) and `gemma_grounding.py` |
-| **Ollama client** | `app/ollama_client.py` | Streaming chat calls with timeout, loop detection and cancel; logs every call |
-| **Parsing** | `app/schemas.py` | JSON schema, prompt rendering, answer normalising and recovery of cut-off answers |
-| **Storage** | `app/db.py`, `app/config.py` | SQLite (`runs`, `pages`, `ai_calls`) and the `data/` folder |
-| **Prompts** | `app/prompts.py` | The only copy of the built-in prompts; the UI loads them from the API |
+| Component               | Where                              | Role                                                                                                                                |
+| ----------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Web UI**        | `app/static/`                    | Single-page app in plain HTML/CSS/JS (no build step): upload, settings, history, viewer, compare                                    |
+| **API**           | `app/routes.py`, `app/main.py` | FastAPI endpoints for runs, history, models, prompts and the Falcon check                                                           |
+| **Worker**        | `app/pipeline.py`                | Turns files into page images, runs the detector page by page, stores results, handles stop                                          |
+| **Detectors**     | `app/detectors/`                 | `falcon_gemma.py` (option 1), `vision_only.py` (option 2), plus `falcon.py` (Falcon model wrapper) and `gemma_grounding.py` |
+| **Ollama client** | `app/ollama_client.py`           | Streaming chat calls with timeout, loop detection and cancel; logs every call                                                       |
+| **Parsing**       | `app/schemas.py`                 | JSON schema, prompt rendering, answer normalising and recovery of cut-off answers                                                   |
+| **Storage**       | `app/db.py`, `app/config.py`   | SQLite (`runs`, `pages`, `ai_calls`) and the `data/` folder                                                                 |
+| **Prompts**       | `app/prompts.py`                 | The only copy of the built-in prompts; the UI loads them from the API                                                               |
 
 ### Technology
 
-| Layer | Used |
-|---|---|
-| Web framework | [FastAPI](https://fastapi.tiangolo.com) + [Uvicorn](https://www.uvicorn.org) |
-| Model serving | [Ollama](https://ollama.com) (HTTP, streaming) |
+| Layer                      | Used                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| Web framework              | [FastAPI](https://fastapi.tiangolo.com) + [Uvicorn](https://www.uvicorn.org)                       |
+| Model serving              | [Ollama](https://ollama.com) (HTTP, streaming)                                                    |
 | Object detector (optional) | [Falcon Perception](https://huggingface.co/tiiuae/Falcon-Perception) via PyTorch and Transformers |
-| PDF rendering | [PyMuPDF](https://pymupdf.readthedocs.io) |
-| Image loading | [Pillow](https://python-pillow.org) |
-| HTTP client | [httpx](https://www.python-httpx.org) |
-| Database | SQLite (standard library) |
-| Frontend | Vanilla JavaScript, no framework, no bundler |
-| Tests | pytest (backend), Node + jsdom (UI) |
+| PDF rendering              | [PyMuPDF](https://pymupdf.readthedocs.io)                                                         |
+| Image loading              | [Pillow](https://python-pillow.org)                                                               |
+| HTTP client                | [httpx](https://www.python-httpx.org)                                                             |
+| Database                   | SQLite (standard library)                                                                        |
+| Frontend                   | Vanilla JavaScript, no framework, no bundler                                                     |
+| Tests                      | pytest (backend), Node + jsdom (UI)                                                              |
 
 ## Quick start
 
@@ -116,6 +125,7 @@ A single Python process serves the API and the UI; there is no queue, broker or 
   ```bash
   ollama pull gemma4:12b            # or any other vision model, e.g. qwen3-vl:8b-instruct-q8_0
   ```
+
   Use a recent Ollama version; new model families need it.
 - Falcon Perception is **optional** (see [Falcon setup](#falcon-setup-optional)).
 
@@ -134,10 +144,10 @@ pip install -r requirements.txt
 
 ```bash
 python -m app
-# or: uvicorn app.main:app --port 8080
+# or: uvicorn app.main:app --port 8081
 ```
 
-Open **http://127.0.0.1:8080**.
+Open **http://127.0.0.1:8081**.
 
 ### 4. First run
 
@@ -150,17 +160,17 @@ Open **http://127.0.0.1:8080**.
 
 **Settings (left column)**
 
-| Setting | Meaning |
-|---|---|
-| Vision model | Any model installed in Ollama (vision-capable ones are listed first) |
-| Files | One or more PDF, JPG, PNG. One upload = one run |
-| Detection mode | *Falcon + Gemma* or *Vision model only* |
-| Detector backend / query / grounding prompt | Falcon + Gemma only: which detector, what to look for (`stamp`, or `stamp, seal` for several), and the Gemma grounding prompt (`{q}` = the query). Press **Check Falcon** to see whether Falcon can load |
-| Agent prompt, Coordinate system, Extract text | Vision model only: the prompt, the coordinate system the model answers in, and whether it also reads the text in each stamp |
-| System prompt | Sent to the model with every call |
-| Temperature, Max tokens, Timeout per page | Generation limits for the model calls |
-| PDF render DPI | Resolution used to turn PDF pages into images (images keep their own size) |
-| Reset prompts | Restore every built-in prompt |
+| Setting                                       | Meaning                                                                                                                                                                                                              |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vision model                                  | Any model installed in Ollama (vision-capable ones are listed first)                                                                                                                                                 |
+| Files                                         | One or more PDF, JPG, PNG. One upload = one run                                                                                                                                                                      |
+| Detection mode                                | *Falcon + Gemma* or *Vision model only*                                                                                                                                                                          |
+| Detector backend / query / grounding prompt   | Falcon + Gemma only: which detector, what to look for (`stamp`, or `stamp, seal` for several), and the Gemma grounding prompt (`{q}` = the query). Press **Check Falcon** to see whether Falcon can load |
+| Agent prompt, Coordinate system, Extract text | Vision model only: the prompt, the coordinate system the model answers in, and whether it also reads the text in each stamp                                                                                          |
+| System prompt                                 | Sent to the model with every call                                                                                                                                                                                    |
+| Temperature, Max tokens, Timeout per page     | Generation limits for the model calls                                                                                                                                                                                |
+| PDF render DPI                                | Resolution used to turn PDF pages into images (images keep their own size)                                                                                                                                           |
+| Reset prompts                                 | Restore every built-in prompt                                                                                                                                                                                        |
 
 **Viewer (right column)**
 
@@ -200,15 +210,15 @@ Notes:
 
 All settings are optional environment variables.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama runs |
-| `HOST` | `127.0.0.1` | Interface for `python -m app` (see the security note below) |
-| `PORT` | `8080` | Port for `python -m app` |
-| `STAMP_DATA_DIR` | `./data` | Where the database, uploads and page images are stored |
-| `FALCON_ID` | `tiiuae/Falcon-Perception` | Falcon model on Hugging Face |
-| `FALCON_REVISION` | *(default weights)* | Model revision, e.g. `19-08-2026` |
-| `FALCON_COMPILE` | `0` on Windows, `1` elsewhere | `torch.compile` for Falcon |
+| Variable            | Default                           | Purpose                                                       |
+| ------------------- | --------------------------------- | ------------------------------------------------------------- |
+| `OLLAMA_URL`      | `http://127.0.0.1:11434`        | Where Ollama runs                                             |
+| `HOST`            | `127.0.0.1`                     | Interface for `python -m app` (see the security note below) |
+| `PORT`            | `8081`                          | Port for `python -m app`                                    |
+| `STAMP_DATA_DIR`  | `./data`                        | Where the database, uploads and page images are stored        |
+| `FALCON_ID`       | `tiiuae/Falcon-Perception`      | Falcon model on Hugging Face                                  |
+| `FALCON_REVISION` | *(default weights)*             | Model revision, e.g. `19-08-2026`                           |
+| `FALCON_COMPILE`  | `0` on Windows, `1` elsewhere | `torch.compile` for Falcon                                  |
 
 > **Security note:** the app has no login. It listens on `127.0.0.1` by default; do not expose it to a network you do not trust. Uploaded files are stored under `data/`.
 
@@ -254,17 +264,17 @@ Images sent to the models are not stored in the log (only their size). Deleting 
 
 A summary; the full reference with examples is in **[docs/api.md](docs/api.md)**. Interactive docs are served at `/docs` while the app runs.
 
-| Method and path | Purpose |
-|---|---|
-| `POST /api/runs` | Start a run from one or more files and the chosen settings |
-| `GET /api/runs` | The latest 100 runs |
-| `GET /api/runs/{id}` | One run with its pages and results |
-| `GET /api/runs/{id}/ai_calls` | The AI log (optional `?page=N`) |
-| `POST /api/runs/{id}/cancel` | Stop a running run |
-| `DELETE /api/runs/{id}` | Delete a run and its files |
-| `GET /api/models` | Ollama models (vision-capable first) |
-| `GET /api/prompt-defaults` | The built-in prompts |
-| `POST /api/falcon/check` | Try to load Falcon and report the result |
+| Method and path                 | Purpose                                                    |
+| ------------------------------- | ---------------------------------------------------------- |
+| `POST /api/runs`              | Start a run from one or more files and the chosen settings |
+| `GET /api/runs`               | The latest 100 runs                                        |
+| `GET /api/runs/{id}`          | One run with its pages and results                         |
+| `GET /api/runs/{id}/ai_calls` | The AI log (optional `?page=N`)                          |
+| `POST /api/runs/{id}/cancel`  | Stop a running run                                         |
+| `DELETE /api/runs/{id}`       | Delete a run and its files                                 |
+| `GET /api/models`             | Ollama models (vision-capable first)                       |
+| `GET /api/prompt-defaults`    | The built-in prompts                                       |
+| `POST /api/falcon/check`      | Try to load Falcon and report the result                   |
 
 ## Project layout
 
@@ -317,16 +327,16 @@ GitHub Actions runs both on every push (`.github/workflows/tests.yml`).
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---|---|
-| *Cannot reach Ollama* / empty model list | Start Ollama (`ollama serve` or the desktop app); set `OLLAMA_URL` if it runs elsewhere |
-| A model is missing from the list | `ollama pull <name>`; vision-capable models are listed first |
-| *Falcon is not available* | Press **Check Falcon**. Usually PyTorch with CUDA or `requirements-falcon.txt` is not installed, or there is no NVIDIA GPU. Use *Auto* or *Gemma grounding only* meanwhile |
-| Gemma grounding returns no boxes with a non-Gemma model | That backend asks for Gemma's `box_2d` format. Use **Vision model only** for Qwen and other families |
-| Boxes look shifted or stretched in *Vision model only* | The coordinate system does not match the model. Qwen3-VL and Gemma: *0-1000*. Models that answer in pixels: *Absolute pixels* |
-| Slow first page | The model is loading into memory; later pages are faster (Ollama keeps it loaded for 10 minutes) |
-| A page shows an error | Open *Raw model response* under the page image and the **AI log**; they contain the model's exact answer |
-| Run stuck after a restart | Runs interrupted by a restart are marked as errors automatically when the app starts again |
+| Problem                                                  | Fix                                                                                                                                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| *Cannot reach Ollama* / empty model list               | Start Ollama (`ollama serve` or the desktop app); set `OLLAMA_URL` if it runs elsewhere                                                                                            |
+| A model is missing from the list                         | `ollama pull <name>`; vision-capable models are listed first                                                                                                                         |
+| *Falcon is not available*                              | Press **Check Falcon**. Usually PyTorch with CUDA or `requirements-falcon.txt` is not installed, or there is no NVIDIA GPU. Use *Auto* or *Gemma grounding only* meanwhile |
+| Gemma grounding returns no boxes with a non-Gemma model  | That backend asks for Gemma's `box_2d` format. Use **Vision model only** for Qwen and other families                                                                           |
+| Boxes look shifted or stretched in *Vision model only* | The coordinate system does not match the model. Qwen3-VL and Gemma: *0-1000*. Models that answer in pixels: *Absolute pixels*                                                      |
+| Slow first page                                          | The model is loading into memory; later pages are faster (Ollama keeps it loaded for 10 minutes)                                                                                       |
+| A page shows an error                                    | Open *Raw model response* under the page image and the **AI log**; they contain the model's exact answer                                                                       |
+| Run stuck after a restart                                | Runs interrupted by a restart are marked as errors automatically when the app starts again                                                                                             |
 
 ## Limitations
 
