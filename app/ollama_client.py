@@ -66,7 +66,7 @@ def _call_ollama_inner(run_id, page_id, run, user_prompt, image_path, temperatur
     generation: token cap, timeout, user cancel, or detected repetition loop.
     Returns (raw_text, finish_reason) where finish_reason is 'stop', 'length' or 'loop'."""
     extract_text = bool(run["extract_text"])
-    timeout_s = int(run["page_timeout"] or 180)
+    timeout_s = int(run["page_timeout"] or 60)
     b64 = image_b64 or base64.b64encode(Path(image_path).read_bytes()).decode()
     payload = {
         "model": run["model"],

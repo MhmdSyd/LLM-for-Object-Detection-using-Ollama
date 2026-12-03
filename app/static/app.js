@@ -231,7 +231,7 @@ function reuseSettings(){
   let ex = {}; try { ex = JSON.parse(r.extra_json || '{}'); } catch(e) {}
   EXTRA_IDS.forEach(id => { $(id).value = ex[id] ?? defaultFor(id); });
   modeChanged();
-  $('max_tokens').value = r.max_tokens || 2048; $('page_timeout').value = r.page_timeout || 180;
+  $('max_tokens').value = r.max_tokens || 2048; $('page_timeout').value = r.page_timeout || 60;
   $('extract_text').checked = !!r.extract_text; $('dpi').value = r.dpi;
   $('coord_mode').value = r.mode === 'llm' || !r.mode ? r.coord_mode : 'norm1000';
 }
