@@ -16,4 +16,8 @@ for _d in (IMG_DIR, UPLOAD_DIR):
 
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
 MAX_IMAGE_SIDE = 4096  # bigger photos are scaled down (the models cannot use more anyway)
-MAX_STAMPS = 10        # hard cap in the JSON schema, so a model can't loop on endless boxes
+# hard cap on boxes per page in the JSON schema, so a model can't loop on endless boxes
+MAX_DETECTIONS = {"stamp": 10, "general": 30}
+
+# starting values of the settings (the UI loads them from GET /api/defaults)
+DEFAULT_PARAMS = {"temperature": 0.0, "max_tokens": 2048, "page_timeout": 60, "dpi": 200, "coord_mode": "norm1000"}

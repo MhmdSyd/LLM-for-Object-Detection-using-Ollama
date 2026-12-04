@@ -1,4 +1,4 @@
-"""Background worker: uploaded files -> page images -> detector -> results in the database."""
+"""Background worker: uploaded files -> page images -> vision model -> results in the database."""
 import json
 import time
 
@@ -7,10 +7,8 @@ from PIL import Image, ImageOps
 
 from .config import IMG_DIR, MAX_IMAGE_SIDE, UPLOAD_DIR
 from .db import add_page, db, update_page
-from .detectors import falcon_gemma, vision_only
+from .detector import run_page
 from .state import CANCELLED, Cancelled
-
-DETECTORS = {"falcon": falcon_gemma.run_page, "llm": vision_only.run_page}
 
 
 def render_sources(run_id, run, sources, out_dir):
@@ -56,12 +54,7 @@ def count_pages(run_id, sources):
 def process_run(run_id: int):
     with db() as c:
         run = dict(c.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
-    try:  # detector options / prompt edited in the UI (see routes.create_run)
-        run["extra"] = json.loads(run.get("extra_json") or "{}")
-    except json.JSONDecodeError:
-        run["extra"] = {}
     sources = json.loads(run.get("sources_json") or "[]")
-    detect = DETECTORS.get(run.get("mode"), vision_only.run_page)
     out_dir = IMG_DIR / str(run_id)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -72,7 +65,7 @@ def process_run(run_id: int):
             c.execute("UPDATE runs SET total_pages=?, status='running' WHERE id=?", (total, run_id))
         render_sources(run_id, run, sources, out_dir)
 
-        # 2) page by page -> detector
+        # 2) page by page -> vision model
         with db() as c:
             pages = [dict(r) for r in c.execute("SELECT * FROM pages WHERE run_id=? ORDER BY page_no", (run_id,))]
         for p in pages:
@@ -80,7 +73,7 @@ def process_run(run_id: int):
                 raise Cancelled()
             t0 = time.time()
             update_page(p["id"], status="running", raw_response="", error=None)
-            result, raw, err = detect(run_id, p, run, out_dir / f"page_{p['page_no']}.png")
+            result, raw, err = run_page(run_id, p, run, out_dir / f"page_{p['page_no']}.png")
             update_page(
                 p["id"], status="error" if result is None else "done",
                 result_json=json.dumps(result) if result else None,

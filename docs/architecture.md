@@ -1,14 +1,15 @@
 # Architecture
 
-This document explains how Stamp Detector is built: the components, how a request flows through them, the data model, and how to extend it. For installation and usage see the [README](../README.md).
+This document explains how Stamp & Object Detector is built: the components, how a request flows through them, the data model, and how to extend it. For installation and usage see the [README](../README.md).
 
 ## Design principles
 
-- **One process, no infrastructure.** FastAPI serves the API and the UI; a background thread does the work; SQLite stores everything. There is no queue, broker, container or build step to set up.
-- **Local first.** Models run in Ollama (and optionally PyTorch) on the user's machine. Documents never leave it.
-- **Show the real output.** In the *Falcon + Gemma* option the detector's boxes are displayed exactly as returned. Nothing is measured, trimmed, merged or re-checked afterwards, so a comparison between models is a comparison of the models, not of post-processing.
-- **Everything is reproducible.** A run stores the prompts and options it was started with, and every model call is logged with its complete prompt and answer.
-- **Fail soft, say why.** Broken model answers are retried or partially recovered; Falcon problems fall back to Gemma; every fallback is written into the page log.
+- **One process, no infrastructure.** FastAPI serves the API and the UI; a background thread does the work; SQLite stores everything. There is no queue, broker, container or build step.
+- **Local first.** The model runs in Ollama on the user's machine. Documents never leave it.
+- **Modes are prompts.** The two detection options (stamp, general object) use one code path and one model. They differ only by prompt, JSON schema and the label on each box, so adding or tuning an option is a prompt change, not new machinery.
+- **Show the real output.** Boxes are displayed exactly as the model returns them. Nothing is measured, trimmed or merged afterwards, so a comparison between models or prompts is a comparison of the models and prompts.
+- **Everything is reproducible.** A run stores the prompts and settings it was started with, and every model call is logged with its complete prompt and answer.
+- **Fail soft, say why.** Broken model answers are retried or partially recovered, and every failure is written next to the page it belongs to.
 
 ## Components
 
@@ -22,22 +23,16 @@ flowchart TB
         MAIN["main.py<br/>app, static files, page images"]
         ROUTES["routes.py<br/>REST API"]
         PIPE["pipeline.py<br/>worker thread per run"]
-        subgraph Detectors["detectors/"]
-            FG["falcon_gemma.py<br/>option 1"]
-            VO["vision_only.py<br/>option 2"]
-            FAL["falcon.py<br/>Falcon wrapper"]
-            GG["gemma_grounding.py<br/>box_2d prompt and parser"]
-        end
+        DET["detector.py<br/>3 attempts per page, recovery"]
         OC["ollama_client.py<br/>streaming calls, logging"]
-        SCH["schemas.py<br/>schema, parsing, recovery"]
+        SCH["schemas.py<br/>schema, prompt rendering, parsing"]
+        PROMPTS["prompts.py<br/>built-in prompts of both options"]
         DBM["db.py<br/>SQLite and migrations"]
         STATE["state.py<br/>cancel flag"]
-        PROMPTS["prompts.py<br/>built-in prompts"]
     end
 
     subgraph External["On this machine"]
-        OLLAMA["Ollama<br/>vision models"]
-        TORCH["PyTorch + Falcon Perception<br/>NVIDIA GPU, optional"]
+        OLLAMA["Ollama<br/>vision model"]
         DISK[("data/<br/>history.db, uploads, images")]
     end
 
@@ -46,16 +41,10 @@ flowchart TB
     ROUTES -->|"BackgroundTasks"| PIPE
     ROUTES --> DBM
     ROUTES --> PROMPTS
-    PIPE --> FG
-    PIPE --> VO
-    FG --> FAL
-    FG --> GG
-    GG --> OC
-    VO --> OC
-    VO --> SCH
-    OC --> SCH
+    PIPE --> DET
+    DET --> OC
+    DET --> SCH
     OC -->|"HTTP, streaming"| OLLAMA
-    FAL --> TORCH
     PIPE --> DBM
     OC --> DBM
     DBM --> DISK
@@ -69,19 +58,16 @@ flowchart TB
 |---|---|
 | `app/main.py` | Creates the FastAPI app, mounts `/static` (UI) and `/images` (rendered pages), serves `/` |
 | `app/routes.py` | The REST API. Validates uploads and settings, stores the files, queues the worker |
-| `app/pipeline.py` | `process_run`: renders PDFs/images to `page_<n>.png`, calls the detector for each page, saves results, handles stop and errors |
-| `app/detectors/falcon_gemma.py` | Option 1. Chooses the backend (auto, Falcon, Gemma), runs one call per query, builds the result |
-| `app/detectors/falcon.py` | Falcon Perception wrapper: lazy loading, a lock so one GPU job runs at a time, status for the UI |
-| `app/detectors/gemma_grounding.py` | The grounding prompt for Gemma and the parser for its `box_2d` answers |
-| `app/detectors/vision_only.py` | Option 2. Up to three attempts per page with progressively looser constraints, then recovery |
+| `app/pipeline.py` | `process_run`: renders PDFs and images to `page_<n>.png`, calls the detector for each page, saves results, handles stop and errors |
+| `app/detector.py` | `run_page`: builds the prompt and schema for the run's mode, makes up to three attempts, recovers partial answers |
 | `app/ollama_client.py` | `call_ollama`: streams from `/api/chat`, enforces timeout and token cap, detects repetition loops, honours Stop, and writes every call to `ai_calls` |
-| `app/schemas.py` | JSON schema for the model, prompt placeholders, normalising an answer into a result, recovering complete boxes from a cut-off answer |
+| `app/schemas.py` | The JSON schema sent to the model, prompt placeholders and the output-format footer, normalising an answer into the stored result, recovering complete boxes from a cut-off answer |
+| `app/prompts.py` | `MODES`: label, system prompt and user prompt of each option. Served by `/api/defaults` |
 | `app/db.py` | Connection helper, table creation, migrations for databases made by older versions |
-| `app/config.py` | Paths, limits and environment variables |
+| `app/config.py` | Paths, limits (`MAX_DETECTIONS`), starting settings (`DEFAULT_PARAMS`) and environment variables |
 | `app/state.py` | `CANCELLED` set and the `Cancelled` exception, shared between request threads and the worker |
-| `app/prompts.py` | The only copy of the built-in prompts; served by `/api/prompt-defaults` |
 
-Dependencies point one way: `routes -> pipeline -> detectors -> ollama_client -> schemas/db/config/state`. Nothing below `routes` imports FastAPI.
+Dependencies point one way: `routes -> pipeline -> detector -> ollama_client -> db/config/state`. Only `main.py` and `routes.py` import FastAPI.
 
 ## Request lifecycle
 
@@ -90,11 +76,11 @@ sequenceDiagram
     participant B as Browser
     participant R as routes.py
     participant W as pipeline.py (worker thread)
-    participant D as detector
-    participant M as Falcon or Ollama
+    participant D as detector.py
+    participant M as Ollama
     participant S as SQLite and data/
 
-    B->>R: POST /api/runs (files, settings)
+    B->>R: POST /api/runs (files, mode, query, prompts, settings)
     R->>R: validate files and settings
     R->>S: insert run, save uploads
     R-->>B: run_id
@@ -102,10 +88,12 @@ sequenceDiagram
     W->>S: count pages, then render PDFs and images to PNG
     loop each page
         W->>D: run_page(run_id, page, run, image_path)
-        D->>M: detect (query or prompt)
-        M-->>D: boxes or JSON text
-        D->>S: log the call (prompts and full answer)
-        D-->>W: result, log text, error
+        loop up to 3 attempts
+            D->>M: system prompt, user prompt, page image, JSON schema
+            M-->>D: streamed answer
+            D->>S: log the call (prompts and full answer)
+        end
+        D-->>W: result, raw answer, error
         W->>S: save result and timing
     end
     W->>S: run status = done
@@ -116,33 +104,29 @@ sequenceDiagram
     end
 ```
 
-1. **Upload.** `create_run` checks the extensions (PDF, JPG, PNG) *before* creating anything, so a bad file rejects the whole upload. It stores the settings (and any edited prompts) in the `runs` row and the files in `data/uploads/<run>/`.
+1. **Upload.** `create_run` checks the extensions (PDF, JPG, PNG) and the mode *before* creating anything, so a bad request rejects the whole upload. General mode also requires a non-empty `query`. It stores the settings and the prompts actually used (an empty prompt is replaced by the mode's built-in one) in the `runs` row, and the files in `data/uploads/<run>/`.
 2. **Render.** `pipeline.render_sources` turns each PDF page (at the chosen DPI) and each image into a PNG. Images get EXIF rotation applied, transparency flattened onto white, and are scaled down if larger than 4096 px. One `pages` row is created per page with its source name.
-3. **Detect.** `process_run` looks up the detector for the run's `mode` in `DETECTORS` and calls it for every page, in order.
-4. **Store.** Result JSON, the raw log text and the time are saved per page. The UI polls `GET /api/runs/{id}` and shows pages as they finish.
+3. **Detect.** `process_run` calls `detector.run_page` for every page, in order.
+4. **Store.** The result JSON, the raw model answer and the time are saved per page. The UI polls `GET /api/runs/{id}` and shows pages as they finish.
 
-### The two detectors
-
-**Falcon + Gemma** (`falcon_gemma.run_page`)
+### The detector
 
 ```mermaid
 flowchart TD
-    A["Page image and query list"] --> B{"Backend setting"}
-    B -->|"auto or falcon"| C["Falcon loadable?"]
-    B -->|"gemma"| G
-    C -->|"yes"| F["Falcon: one call per query"]
-    C -->|"no, auto"| G["Gemma grounding: one Ollama call per query"]
-    C -->|"no, falcon only"| E["Page error: Falcon is not available"]
-    F -->|"error, auto"| G
-    F -->|"error, falcon only"| E2["Page error: Falcon failed"]
-    F --> R["Boxes exactly as returned"]
-    G --> R
-    R --> OUT["Result: boxes, polygons, query and backend per box"]
+    A["Page image + run settings"] --> P["render_prompt: fill placeholders,<br/>append the JSON-format footer"]
+    P --> S["build_schema for the mode"]
+    S --> T1["Attempt 1<br/>schema-constrained"]
+    T1 -->|"valid JSON"| N["normalize_result"]
+    T1 -->|"broken or cut off"| T2["Attempt 2<br/>schema, small temperature,<br/>repeat penalty"]
+    T2 -->|"valid JSON"| N
+    T2 -->|"broken or cut off"| T3["Attempt 3<br/>free-form JSON, no schema"]
+    T3 -->|"valid JSON"| N
+    T3 -->|"broken or cut off"| R{"Complete boxes<br/>in any attempt?"}
+    R -->|"yes"| W["Partial result with a warning"]
+    R -->|"no"| E["Page error with the reason"]
+    N --> OUT["Stored result"]
+    W --> OUT
 ```
-
-Gemma's answer is `[y_min, x_min, y_max, x_max]` on a 0-1000 scale; the only transformation is converting that to pixels of the page image. Several queries (`stamp, seal`) are run separately and **every returned box is kept**, with the query that produced it.
-
-**Vision model only** (`vision_only.run_page`) makes up to three attempts per page:
 
 | Attempt | Constraint | Why |
 |---|---|---|
@@ -150,7 +134,19 @@ Gemma's answer is `[y_min, x_min, y_max, x_max]` on a 0-1000 scale; the only tra
 | 2 | Same schema, slight temperature and repeat penalty | Breaks repetition loops |
 | 3 | Free-form JSON, no schema | For models that cannot follow a schema |
 
-If an attempt produces broken or cut-off JSON, the complete boxes in it are recovered (`schemas.salvage`) and used if no later attempt succeeds, with a warning in the result. A hard token cap, a page timeout and loop detection in `ollama_client` stop a model that never finishes.
+A broken or cut-off answer is not thrown away: `schemas.salvage` recovers every complete box in it, and the first such recovery is used if no later attempt succeeds. A token cap, a per-call timeout and loop detection in `ollama_client` stop a model that never finishes.
+
+### What differs between the two modes
+
+| | `stamp` | `general` |
+|---|---|---|
+| Model answers with | `{"has_stamp": bool, "stamps": [{x1, y1, x2, y2 (, text)}]}` | `{"has_object": bool, "objects": [{x1, y1, x2, y2, label}]}` |
+| Box limit (`MAX_DETECTIONS`) | 10 | 30 |
+| Extra field | `text` when *Extract text* is on | `label`, always |
+| Prompt placeholders | `{text_instruction}` | `{query}` |
+| Stored result | `detections` with `label: "stamp"` | `detections` with the model's labels |
+
+Both are flat on purpose: small objects with the coordinates first, so that a truncated answer still contains usable boxes. `normalize_result` converts either answer into the one stored format and drops unreadable, zero-area and repeated boxes.
 
 ## Data model
 
@@ -164,16 +160,16 @@ erDiagram
         int id PK
         text filename "uploaded names, comma separated"
         text model
-        text mode "falcon or llm"
+        text mode "stamp or general"
+        text query "general mode: what to find"
         text system_prompt
-        text agent_prompt
+        text agent_prompt "the user prompt"
         real temperature
         int extract_text
         int dpi
         text coord_mode
         int max_tokens
         int page_timeout
-        text extra_json "detector options and edited prompts"
         text sources_json "stored files in upload order"
         text status "pending running done error cancelled"
         int total_pages
@@ -189,7 +185,7 @@ erDiagram
         int height
         text status "pending running done error"
         text result_json
-        text raw_response "live log or last model answer"
+        text raw_response "live output, then the last model answer"
         text error
         real seconds
     }
@@ -198,7 +194,7 @@ erDiagram
         int run_id FK
         int page_id FK
         int page_no
-        text step "e.g. gemma grounding 'stamp'"
+        text step "e.g. general attempt 1/3"
         text model
         real temperature
         real repeat_penalty
@@ -224,13 +220,14 @@ data/
 └── images/<run_id>/page_<n>.png         rendered pages (what the viewer shows)
 ```
 
-**Migrations.** `db.init_db()` runs at startup. It creates missing tables and adds missing columns with `ALTER TABLE`, so databases made by older versions open as they are (old unused columns stay). Runs that were still `pending` or `running` when the server stopped are marked as errors, because their worker thread no longer exists.
+**Migrations.** `db.init_db()` runs at startup. It creates missing tables and adds missing columns with `ALTER TABLE`, so databases made by older versions open as they are; old columns that are no longer used stay in place. Runs that were still `pending` or `running` when the server stopped are marked as errors, because their worker thread no longer exists.
+
+**Older results.** Runs made by earlier versions have `mode` values that no longer exist (`llm`, `falcon`, ...) and results in the old format (`stamp_location` / `stamp_polygon`). They are never reprocessed; the UI reads both formats (`detectionsOf` in `app.js`) and **Reuse settings** maps them to stamp mode.
 
 ## Concurrency and cancellation
 
 - `BackgroundTasks` runs `process_run` in a worker thread of the web server's thread pool. Several runs can be processed at once; Ollama queues the model calls itself.
-- **Falcon** is guarded by a lock so only one GPU job runs at a time, and it is loaded once and reused.
-- **Stop** adds the run id to `state.CANCELLED`. The worker checks it between pages, the Ollama client checks it while streaming, and the Falcon path checks it between queries; each raises `Cancelled`, which marks the run as cancelled.
+- **Stop** adds the run id to `state.CANCELLED`. The worker checks it between pages and the Ollama client checks it while streaming; each raises `Cancelled`, which marks the run as cancelled.
 - Each database access opens its own short-lived SQLite connection (`db.db()`), so threads never share a connection.
 - The label stored with each logged call (`step`) is kept in a thread-local variable (`ollama_client.set_step`), so calls from different threads do not mix.
 
@@ -238,10 +235,10 @@ data/
 
 | Where | System |
 |---|---|
-| Stored results of *Falcon + Gemma* | Pixels of the page image, origin top-left |
-| Gemma grounding answer | `[y_min, x_min, y_max, x_max]`, 0-1000 (converted to pixels on arrival) |
-| Vision model only | `[x1, y1, x2, y2]` in the coordinate system chosen for the run (0-1000, pixels or 0-1). `coord_mode` is stored with the run so the viewer interprets old runs correctly |
-| *Download JSON* | Always pixels |
+| What the model answers | `[x1, y1, x2, y2]` in the coordinate system chosen for the run: 0-1000, absolute pixels, or 0-1 (`coord_mode`) |
+| Stored result | The model's numbers as given, together with `coord_mode` in the run |
+| Viewer | Converts to pixels of the page image when drawing. *Interpret coordinates as* re-reads a run in another system without re-running it |
+| *Download JSON* | Pixels (`box_px`) and normalised 0-1 (`box_norm`) |
 
 ## Error handling
 
@@ -249,32 +246,10 @@ data/
 |---|---|
 | Ollama not reachable | The page fails with a clear message; retries stop immediately |
 | Model answer is not valid JSON | Retry with looser settings, otherwise recover complete boxes, otherwise page error with the reason |
-| Model repeats itself forever | Loop detection ends the call; the token cap and page timeout are the hard limits |
-| Falcon cannot load or fails (*Auto*) | Falls back to Gemma grounding for that page; the reason is in the page log |
-| Falcon cannot load (*Falcon only*) | Page error: `Falcon is not available: <reason>` |
+| Model repeats itself forever | Loop detection ends the call; the token cap and the timeout are the hard limits |
+| A call exceeds the timeout | The call ends with `timeout`; the next attempt starts. The first call of a run also includes loading the model into memory |
 | Unreadable upload | The run stops with an error naming the file |
 | Server restarted during a run | The run and its unfinished pages are marked as errors on the next start |
-
-## Adding a detector
-
-A detector is one function:
-
-```python
-def run_page(run_id: int, page: dict, run: dict, img_path: Path) -> tuple[dict | None, str | None, str | None]:
-    """Return (result, log_text, error). `result` is None on failure."""
-```
-
-- `page` has `id`, `page_no`, `width`, `height`; `run` has the stored settings, with `run["extra"]` holding the detector options sent by the UI.
-- Call models through `ollama_client.call_ollama` (and label the call with `set_step(...)`) so the call is logged, can be stopped and has a timeout.
-- Raise `Cancelled` (from `app.state`) through; return an error string for anything else.
-- Return the same result keys as the existing detectors (`has_stamp`, `stamp_location`, optionally `stamp_polygon`) so the viewer, compare and download work unchanged.
-
-Then:
-
-1. register it in `DETECTORS` in `app/pipeline.py`,
-2. add its name to `MODES` in `app/routes.py` (and its option keys to `EXTRA_KEYS`),
-3. add an option to the *Detection mode* select in `app/static/index.html` and, if it has settings, show them in `modeChanged()` in `app.js`,
-4. add tests with a fake model, as in `tests/test_api.py`.
 
 ## Security notes
 
@@ -287,17 +262,17 @@ Then:
 
 | Decision | Reason |
 |---|---|
-| Boxes shown as returned (no image-processing refinement) | An earlier version refined boxes by measuring the ink with OpenCV; in the author's tests that was less accurate than the models' own boxes, and it hid the real difference between models |
+| Two modes that differ only by prompt | Detecting stamps and detecting "anything you describe" need the same machinery. One code path is simpler to run, debug and compare |
+| No separate detector model (Falcon Perception) | In the author's tests it gave the same results as the vision model alone, and it needed an NVIDIA GPU and a large extra install |
+| Boxes shown as returned, no image-processing refinement | An earlier version refined boxes by measuring ink with OpenCV; in the author's tests that was less accurate than the model's own boxes, and it hid the real difference between models |
 | SQLite and a thread, not a job queue | One user, one machine; no moving parts to install. A restart interrupting a run is an accepted trade-off |
 | Prompts served by the API | One copy of each prompt, so the UI and backend cannot drift apart |
+| Flat answer format with coordinates first | Small models follow it reliably, and a truncated answer is still usable |
 | Vanilla JS, no build step | The UI is small; `git clone` and `python -m app` is the whole setup |
-| Falcon behind a lazy import | The app runs without PyTorch; Falcon is an upgrade, not a requirement |
 | Every model call logged | Makes wrong results diagnosable: you can see exactly what the model was asked and what it said |
 
-## Testing strategy
+## Extending
 
-- **`tests/test_api.py`** drives the real API and worker end to end. `tests/conftest.py` replaces `ollama_client._call_ollama_inner` and the Falcon functions with fakes, so no model, GPU or network is needed.
-- **`tests/test_parsing.py`** covers the pure parsing helpers (box parsing, prompt filling, recovery of cut-off answers).
-- **`tests/test_db_migration.py`** upgrades a database in the old layout.
-- **`tests/ui/`** loads the static files in jsdom with a fake API and checks the interface (modes, uploads, History card, compare, downloads).
-- The tests cannot judge detection **accuracy**; that is measured by comparing real models on real documents with the *Compare with* feature.
+- **New option with the same kind of boxes:** add an entry to `MODES` in `app/prompts.py`, an `<option>` in `app/static/index.html` and the name in `modeName` / `PROMPTS` in `app/static/app.js`.
+- **New answer layout** (extra fields per box): add the mode to `WIRE` in `app/schemas.py` and handle it in `build_schema`, `render_prompt` and `normalize_result`; raise its limit in `MAX_DETECTIONS` in `app/config.py`.
+- **A different backend than Ollama:** replace `ollama_client.call_ollama` (same arguments, returns `(text, finish_reason)`); nothing else talks to the model.

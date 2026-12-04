@@ -1,6 +1,6 @@
 """Stamp Detector: FastAPI application (API + the single-page UI).
 
-Run:  uvicorn app.main:app --port 8081     (or: python -m app)
+Run:  uvicorn app.main:app --port 8080     (or: python -m app)
 """
 from fastapi import FastAPI
 from fastapi.responses import FileResponse

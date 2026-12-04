@@ -9,7 +9,6 @@ import httpx
 
 from .config import OLLAMA_URL
 from .db import db, update_page
-from .schemas import build_schema
 from .state import CANCELLED, Cancelled
 
 
@@ -65,7 +64,6 @@ def _call_ollama_inner(run_id, page_id, run, user_prompt, image_path, temperatur
     """Streams the answer so we can (a) show live progress and (b) stop a runaway
     generation: token cap, timeout, user cancel, or detected repetition loop.
     Returns (raw_text, finish_reason) where finish_reason is 'stop', 'length' or 'loop'."""
-    extract_text = bool(run["extract_text"])
     timeout_s = int(run["page_timeout"] or 60)
     b64 = image_b64 or base64.b64encode(Path(image_path).read_bytes()).decode()
     payload = {
@@ -83,7 +81,7 @@ def _call_ollama_inner(run_id, page_id, run, user_prompt, image_path, temperatur
         ],
     }
     if use_format:
-        payload["format"] = schema or build_schema(extract_text, run["coord_mode"])
+        payload["format"] = schema or "json"  # the detector passes the JSON schema
     if not think:
         payload["think"] = False  # thinking tokens would eat the token budget
     parts: list[str] = []

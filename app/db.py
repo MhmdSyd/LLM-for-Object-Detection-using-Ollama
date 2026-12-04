@@ -50,8 +50,8 @@ def init_db():
         # migrations for databases created by older versions (old columns that are no longer used stay, harmless)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
         for col, ddl in (("max_tokens", "INTEGER DEFAULT 2048"), ("page_timeout", "INTEGER DEFAULT 60"),
-                         ("mode", "TEXT DEFAULT 'llm'"),  # old runs stay 'llm'
-                         ("extra_json", "TEXT"), ("sources_json", "TEXT")):
+                         ("mode", "TEXT DEFAULT 'llm'"),  # runs made by older versions keep their old mode name
+                         ("query", "TEXT"), ("sources_json", "TEXT")):
             if col not in cols:
                 c.execute(f"ALTER TABLE runs ADD COLUMN {col} {ddl}")
         pcols = {r["name"] for r in c.execute("PRAGMA table_info(pages)")}

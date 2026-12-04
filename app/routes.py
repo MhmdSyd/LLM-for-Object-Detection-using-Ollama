@@ -7,30 +7,19 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 
 from . import ollama_client
-from .config import ALLOWED_EXT, IMG_DIR, UPLOAD_DIR
+from .config import ALLOWED_EXT, DEFAULT_PARAMS, IMG_DIR, UPLOAD_DIR
 from .db import db
-from .detectors import falcon
 from .pipeline import process_run
-from .prompts import DEFAULT_SYSTEM, DEFAULT_AGENT, PROMPT_DEFAULTS
+from .prompts import MODES
 from .state import CANCELLED
 
 router = APIRouter(prefix="/api")
 
-# options of "Falcon + Gemma" that the UI sends as one JSON object (stored with the run)
-EXTRA_KEYS = {"ground_prompt", "falcon_query", "falcon_backend"}
-MODES = ("falcon", "llm")
 
-
-@router.get("/prompt-defaults")
-def prompt_defaults():
-    """Built-in prompts, so the UI does not need its own copy of them."""
-    return PROMPT_DEFAULTS
-
-
-@router.post("/falcon/check")
-def falcon_check():
-    """Try to load Falcon Perception (slow the first time) and report why it can or cannot run."""
-    return falcon.status(load=True)
+@router.get("/defaults")
+def defaults():
+    """Everything the UI needs to start with: both options (label and built-in prompts) and the starting settings."""
+    return {"modes": MODES, "params": DEFAULT_PARAMS}
 
 
 @router.get("/models")
@@ -46,16 +35,16 @@ async def create_run(
     background: BackgroundTasks,
     files: list[UploadFile] = File(...),
     model: str = Form(...),
+    mode: str = Form("stamp"),
+    query: str = Form(""),
     system_prompt: str = Form(""),
     agent_prompt: str = Form(""),
-    temperature: float = Form(0.0),
+    temperature: float = Form(DEFAULT_PARAMS["temperature"]),
     extract_text: bool = Form(False),
-    dpi: int = Form(200),
-    coord_mode: str = Form("norm1000"),
-    max_tokens: int = Form(2048),
-    page_timeout: int = Form(60),
-    mode: str = Form("falcon"),
-    extra_json: str = Form(""),
+    dpi: int = Form(DEFAULT_PARAMS["dpi"]),
+    coord_mode: str = Form(DEFAULT_PARAMS["coord_mode"]),
+    max_tokens: int = Form(DEFAULT_PARAMS["max_tokens"]),
+    page_timeout: int = Form(DEFAULT_PARAMS["page_timeout"]),
 ):
     """One run from one or more files: PDFs (every page) and JPG / PNG images (one page each)."""
     if not files:
@@ -64,26 +53,19 @@ async def create_run(
         if Path(f.filename or "").suffix.lower() not in ALLOWED_EXT:
             raise HTTPException(400, f"'{f.filename}' is not supported. Upload PDF, JPG or PNG files.")
     if mode not in MODES:
-        raise HTTPException(400, "mode must be 'falcon' or 'llm'")
-    try:
-        raw_extra = json.loads(extra_json) if extra_json.strip() else {}
-    except json.JSONDecodeError:
-        raise HTTPException(400, "extra_json is not valid JSON")
-    extra = {k: str(v).strip() for k, v in (raw_extra or {}).items() if k in EXTRA_KEYS and str(v).strip()}
-    if extra.get("falcon_backend") not in (None, "auto", "falcon", "gemma"):
-        extra.pop("falcon_backend")
-    if mode == "falcon":
-        coord_mode = "pixels"  # Falcon / Gemma boxes are stored in page pixels
+        raise HTTPException(400, f"mode must be one of: {', '.join(MODES)}")
+    query = query.strip()
+    if mode == "general" and not query:
+        raise HTTPException(400, "General object detection needs something to find, for example: person, red car")
     names = [Path(f.filename).name for f in files]
     with db() as c:
         cur = c.execute(
-            """INSERT INTO runs (filename,model,system_prompt,agent_prompt,temperature,
-               extract_text,dpi,coord_mode,max_tokens,page_timeout,mode,extra_json,status)
+            """INSERT INTO runs (filename,model,mode,query,system_prompt,agent_prompt,temperature,
+               extract_text,dpi,coord_mode,max_tokens,page_timeout,status)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending')""",
-            (", ".join(names), model, system_prompt.strip() or DEFAULT_SYSTEM,
-             agent_prompt.strip() or DEFAULT_AGENT, temperature,
-             int(extract_text and mode == "llm"), dpi, coord_mode, max_tokens, page_timeout,
-             mode, json.dumps(extra)),
+            (", ".join(names), model, mode, query if mode == "general" else None,
+             system_prompt.strip() or MODES[mode]["system"], agent_prompt.strip() or MODES[mode]["agent"],
+             temperature, int(extract_text and mode == "stamp"), dpi, coord_mode, max_tokens, page_timeout),
         )
         run_id = cur.lastrowid
     up_dir = UPLOAD_DIR / str(run_id)
@@ -110,7 +92,7 @@ def cancel_run(run_id: int):
 def list_runs():
     with db() as c:
         rows = c.execute(
-            """SELECT r.id, r.filename, r.model, r.mode, r.status, r.total_pages, r.created_at,
+            """SELECT r.id, r.filename, r.model, r.mode, r.query, r.status, r.total_pages, r.created_at,
                       (SELECT COUNT(*) FROM pages p WHERE p.run_id=r.id AND p.status IN ('done','error')) AS processed
                FROM runs r ORDER BY r.id DESC LIMIT 100"""
         ).fetchall()
@@ -140,7 +122,7 @@ def get_run(run_id: int):
 
 @router.get("/runs/{run_id}/ai_calls")
 def get_ai_calls(run_id: int, page: int | None = None):
-    """Every AI call of a run (optionally one page): prompt, complete response, timing."""
+    """Every model call of a run (optionally one page): prompts, complete response, timing."""
     q, args = "SELECT * FROM ai_calls WHERE run_id=?", [run_id]
     if page is not None:
         q, args = q + " AND page_no=?", args + [page]
